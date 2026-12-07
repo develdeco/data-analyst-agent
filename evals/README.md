@@ -1,7 +1,7 @@
 # Evals
 
 The eval runner grades the real agent against the versioned dataset (`evals/datasets/v1`).
-Design records: ADR 0007, 0012 and 0060-0067 in `docs/decisions/`.
+Design records: ADR 0007, 0012 and 0060-0068 in `docs/decisions/`.
 
 ```
 uv run python -m analyst.evals run                     # full run, real agent (needs ANTHROPIC_API_KEY)
