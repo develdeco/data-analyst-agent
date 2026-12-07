@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.pyright/
+*.egg-info/
+dist/
+build/
+
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Caches and local artifacts
+.cache/
+*.log
+
+# Web
+web/node_modules/
+web/dist/
+
+# Eval run outputs (reports are committed only when copied to evals/results/)
+evals/reports/runs/
