@@ -1,0 +1,77 @@
+name: eval
+
+# Manual only: the eval suite calls the Anthropic API and costs money. It runs when the
+# ANTHROPIC_API_KEY repository secret is set and is skipped with a notice otherwise.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: eval
+  cancel-in-progress: false
+
+env:
+  UV_VERSION: "0.13.5" # same as the uv in the Dockerfile
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  eval:
+    name: eval suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check for the API key
+        id: key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::notice title=Eval skipped::The ANTHROPIC_API_KEY repository secret is not set, so the eval suite did not run."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.run == 'true'
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        if: steps.key.outputs.run == 'true'
+        with:
+          version: ${{ env.UV_VERSION }}
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+
+      - name: Install dependencies
+        if: steps.key.outputs.run == 'true'
+        run: uv sync --locked
+
+      - name: Start the databases
+        if: steps.key.outputs.run == 'true'
+        run: docker compose up -d --wait warehouse appdb
+
+      - name: Seed the warehouse (full scale)
+        if: steps.key.outputs.run == 'true'
+        run: uv run python -m analyst.seed --scale full
+
+      # The runner exits non-zero when a gate in evals/thresholds.yaml fails, which fails
+      # this step (and the job) after the report has been written.
+      - name: Run the eval suite
+        if: steps.key.outputs.run == 'true'
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: uv run python -m analyst.evals run
+
+      - name: Upload the reports
+        if: always() && steps.key.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-reports
+          path: evals/reports
+          if-no-files-found: warn
+
+      - name: Stop the databases
+        if: always() && steps.key.outputs.run == 'true'
+        run: docker compose down --volumes

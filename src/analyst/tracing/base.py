@@ -29,12 +29,31 @@ class TraceHandle(Protocol):
     @property
     def trace_url(self) -> str | None: ...
 
+    def update(
+        self,
+        *,
+        output: Any = None,
+        level: Literal["DEBUG", "DEFAULT", "WARNING", "ERROR"] | None = None,
+        status_message: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        """Set the run's output (answer status and summary) before the run ends."""
+        ...
+
 
 class Tracer(Protocol):
     def run(
-        self, *, run_id: str, thread_id: str, role: str, kind: str, question: str
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        role: str,
+        kind: str,
+        question: str,
+        user_name: str | None = None,
     ) -> AbstractContextManager[TraceHandle]:
-        """Root span for one question or report run (one trace per run)."""
+        """Root span for one question or report run (one trace per run). The trace user is
+        `user_name` when given, else the role."""
         ...
 
     def span(
@@ -59,6 +78,9 @@ class _NoopSpan:
 class _NoopTrace:
     trace_id: str | None = None
     trace_url: str | None = None
+
+    def update(self, **_: Any) -> None:
+        return None
 
 
 class NoopTracer:
