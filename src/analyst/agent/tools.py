@@ -12,7 +12,12 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from analyst.agent.prompts import sql_blocker_reply, submit_rejected_reply, wrap_untrusted
+from analyst.agent.prompts import (
+    NO_CLARIFICATION_REPLY,
+    sql_blocker_reply,
+    submit_rejected_reply,
+    wrap_untrusted,
+)
 from analyst.agent.verifier import verify_numbers
 from analyst.charts import build_chart
 from analyst.domain import Answer, ChartArtifact, Column, QueryRecord
@@ -176,6 +181,8 @@ class ToolRunner:
     rows_shown_to_model: int = 50
     max_failed_sql: int = 4
     max_submit_rejections: int = 1
+    id_prefix: str = ""  # keeps query and chart ids unique across the sections of a report
+    allow_clarification: bool = True
     queries: list[QueryRecord] = field(default_factory=list)
     charts: list[ChartArtifact] = field(default_factory=list)
     failed_sql: int = 0
@@ -288,7 +295,7 @@ class ToolRunner:
                 "or use status cannot_answer and explain what blocked you.",
                 is_error=True,
             )
-        query_id = f"q{len(self.queries) + 1}"
+        query_id = f"{self.id_prefix}q{len(self.queries) + 1}"
         record = QueryRecord(
             query_id=query_id, attempt=len(self.queries) + 1, purpose=purpose, sql=sql, status="ok"
         )
@@ -362,7 +369,7 @@ class ToolRunner:
             return ToolOutcome(
                 f"query {query_id} returned no rows; nothing to chart", is_error=True
             )
-        chart_id = f"c{len(self.charts) + 1}"
+        chart_id = f"{self.id_prefix}c{len(self.charts) + 1}"
         chart = build_chart(spec, query, chart_id=chart_id, title=title)
         if not chart.valid:
             return ToolOutcome(
@@ -375,6 +382,8 @@ class ToolRunner:
     # -- terminal -----------------------------------------------------------
 
     async def _tool_ask_clarification(self, question: str, options: list[str]) -> ToolOutcome:
+        if not self.allow_clarification:
+            return ToolOutcome(NO_CLARIFICATION_REPLY, is_error=True)
         question = question.strip()
         opts = [o.strip() for o in options if isinstance(o, str) and o.strip()]
         if not question or len(opts) < 2:

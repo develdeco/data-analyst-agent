@@ -21,7 +21,7 @@ from langgraph.runtime import Runtime
 from pydantic import BaseModel
 
 from analyst.agent.llm import ChatModel
-from analyst.agent.pricing import price_key, usage_to_llm_usage
+from analyst.agent.pricing import message_usage
 from analyst.agent.prompts import (
     CLASSIFIER_SYSTEM,
     MODEL_REFUSED_REPLY,
@@ -75,12 +75,13 @@ class AgentDeps:
     history: list[RunSummary] = field(default_factory=list)
     tracer: Tracer = field(default_factory=NoopTracer)
     usage: list[LLMUsage] = field(default_factory=list)
+    # report sections: a fixed first message replaces the ask-flow one, usage is tagged
+    first_message: str | None = None
+    usage_purpose: str = "agent"
 
     def record_usage(self, msg: Message, purpose: str, *, requested_model: str) -> LLMUsage:
-        """One LLMUsage per call. Price by the model that served it; fall back to the one
-        we asked for when the API reports an ID the price table does not know."""
-        model = msg.model if price_key(msg.model) else requested_model
-        u = usage_to_llm_usage(model, msg.usage, purpose=purpose)
+        """One LLMUsage per call, appended to `usage`."""
+        u = message_usage(msg, purpose, requested_model=requested_model)
         self.usage.append(u)
         return u
 
@@ -157,7 +158,8 @@ async def analyst(state: AskState, runtime: Runtime[AgentDeps]) -> dict[str, Any
     if not messages:
         first = {
             "role": "user",
-            "content": build_run_message(
+            "content": deps.first_message
+            or build_run_message(
                 question=deps.question,
                 role=deps.role,
                 history=deps.history,
@@ -189,7 +191,7 @@ async def analyst(state: AskState, runtime: Runtime[AgentDeps]) -> dict[str, Any
             span.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}")
             update["answer"] = _error_answer(model_failure_reply(exc))
             return update
-        usage = deps.record_usage(msg, "agent", requested_model=s.agent_model)
+        usage = deps.record_usage(msg, deps.usage_purpose, requested_model=s.agent_model)
         span.update(
             output=[b.model_dump(exclude_none=True) for b in msg.content],
             usage=usage,

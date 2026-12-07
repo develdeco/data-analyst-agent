@@ -175,6 +175,10 @@ NUDGE_FINISH = "Please finish by calling submit_answer (or ask_clarification)."
 MODEL_REFUSED_REPLY = "I can't help with that request."
 OUT_OF_TOKENS_REPLY = "The model ran out of output tokens before it finished."
 NO_ANSWER_REPLY = "No answer was produced."
+NO_CLARIFICATION_REPLY = (
+    "ask_clarification is not available in this run: nobody can answer. Pick the most "
+    "reasonable interpretation, state it in assumptions, and continue."
+)
 
 
 def step_budget_reply(steps: int) -> str:

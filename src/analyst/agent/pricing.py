@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from anthropic.types import Usage
+from anthropic.types import Message, Usage
 
 from analyst.domain import LLMUsage
 
@@ -49,3 +49,10 @@ def usage_to_llm_usage(model: str, usage: Usage, *, purpose: str = "") -> LLMUsa
         cache_write_tokens=write_all,
         cost_usd=round(cost, 6),
     )
+
+
+def message_usage(msg: Message, purpose: str, *, requested_model: str) -> LLMUsage:
+    """Usage of one model call. Price by the model that served it; fall back to the one we
+    asked for when the API reports an ID the price table does not know."""
+    model = msg.model if price_key(msg.model) else requested_model
+    return usage_to_llm_usage(model, msg.usage, purpose=purpose)
