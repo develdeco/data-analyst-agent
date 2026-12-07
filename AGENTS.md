@@ -9,15 +9,16 @@ the user's database role, verifies every number in its prose, and streams the re
 | Path | What | Contract files |
 |---|---|---|
 | `src/analyst/domain.py`, `events.py`, `config.py` | Shared types, SSE events, settings | orchestrator only |
-| `src/analyst/warehouse/` + `sql/` | `Warehouse` interface, Postgres impl, roles/RLS DDL | `base.py`, `sql/020_tables.sql` columns |
+| `src/analyst/warehouse/` + `sql/` | `Warehouse` interface, Postgres impl, roles/RLS DDL, write-activity stats | `base.py`, `sql/020_tables.sql` columns |
 | `src/analyst/sqlsafety/` | sqlglot validator, guarded executor, audit log | `validate_sql`, `GuardedExecutor.run` |
 | `src/analyst/semantic/` + `semantic/semantic_layer.yaml` | Semantic layer models, retrieval | `SemanticRetriever`, metric meanings |
 | `src/analyst/agent/` | Graph, tools, prompts, verifier, LLM seam, run service | `ChatModel`, `AnalystService.ask` |
+| `src/analyst/reports/` | Report workflow (plan, sections, summary), Markdown/HTML export, SVG chart child process | `AnalystService.report` |
 | `src/analyst/charts/` | Vega-Lite build and validation | `build_chart` |
 | `src/analyst/appstate/` | Runs, threads, feedback, reports (separate DB) | `AppStore` |
 | `src/analyst/tracing/` | Tracer facade (no-op unless Langfuse env set) | `Tracer` |
 | `src/analyst/api/` | FastAPI routes, SSE, SPA serving | routes under `/api` |
-| `src/analyst/seed/` | Deterministic data generator and loader | invariants in `generator.py` docstring |
+| `src/analyst/seed/` + `docs/dataset.md` | Deterministic data generator and loader; planted events and traps | invariants in `generator.py` docstring |
 | `src/analyst/evals/` + `evals/` | Eval runner, scoring; dataset, thresholds, reports | `evals/dataset.py` schema |
 | `web/` | React + Vite UI | `web/src/api/types.ts` mirrors `events.py`/`domain.py` |
 | `docs/decisions/` | ADRs | - |
