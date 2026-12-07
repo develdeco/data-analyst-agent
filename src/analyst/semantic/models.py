@@ -100,3 +100,14 @@ class SemanticLayer(BaseModel):
     def joins_for(self, table: str) -> list[JoinDef]:
         prefix = f"{table}."
         return [j for j in self.joins if j.left.startswith(prefix) or j.right.startswith(prefix)]
+
+    def table_details(self, name: str) -> dict[str, object] | None:
+        """Everything a `get_table_details` tool shows: columns (type, description, synonyms,
+        sensitive flag), keys, grain and the joins touching the table."""
+        table = self.table(name.strip())
+        if table is None:
+            return None
+        return {
+            **table.model_dump(),
+            "joins": [j.model_dump() for j in self.joins_for(table.name)],
+        }

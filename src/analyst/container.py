@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from analyst.agent.llm import AnthropicChatModel, ChatModel
@@ -10,8 +11,11 @@ from analyst.appstate.store import AppStore, PostgresStore
 from analyst.config import Settings, get_settings
 from analyst.domain import Role
 from analyst.semantic import KeywordRetriever, SemanticLayer, SemanticRetriever, load_semantic_layer
+from analyst.semantic.hybrid import HybridRetriever
 from analyst.tracing import NoopTracer, Tracer
 from analyst.warehouse.base import Warehouse
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -27,6 +31,9 @@ class Container:
 
     def close(self) -> None:
         self.warehouse.close()
+        close_retriever = getattr(self.retriever, "close", None)
+        if callable(close_retriever):
+            close_retriever()
         close = getattr(self.store, "close", None)
         if callable(close):
             close()
@@ -34,7 +41,12 @@ class Container:
 
 
 def build_retriever(settings: Settings, layer: SemanticLayer) -> SemanticRetriever:
-    return KeywordRetriever(layer)
+    """Hybrid (embeddings + lexical) retrieval; keyword retrieval if it cannot start."""
+    try:
+        return HybridRetriever.create(settings, layer)
+    except Exception as exc:  # embedding model or app-state database unavailable
+        log.warning("hybrid retrieval unavailable, using keyword retrieval: %s", exc)
+        return KeywordRetriever(layer)
 
 
 def build_tracer(settings: Settings) -> Tracer:

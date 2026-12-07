@@ -1,0 +1,164 @@
+# Labeled retrieval questions. `tables` / `metrics` list what a good answer needs; the
+# retrieval eval measures whether search_schema / search_metrics surface them.
+# Phrasing is deliberately indirect or synonym-heavy: the point is not to echo layer names.
+
+# --- recurring revenue and customers -------------------------------------------------
+- question: What is our MRR right now?
+  tables: [analytics.subscriptions]
+  metrics: [mrr]
+- question: How much recurring revenue do we have by segment?
+  tables: [analytics.subscriptions, analytics.accounts]
+  metrics: [mrr]
+- question: What is our current run rate?
+  tables: [analytics.subscriptions]
+  metrics: [mrr, arr]
+- question: How big is the business on an annualized basis?
+  tables: [analytics.subscriptions]
+  metrics: [arr]
+- question: How many paying customers do we have in EMEA?
+  tables: [analytics.subscriptions, analytics.accounts]
+  metrics: [active_accounts]
+- question: How many logos do we have?
+  tables: [analytics.subscriptions]
+  metrics: [active_accounts]
+- question: Which accounts are actually using the product?
+  tables: [analytics.daily_usage]
+  metrics: [product_active_accounts]
+- question: Average revenue per customer by plan
+  tables: [analytics.subscriptions, analytics.plans]
+  metrics: [arpa]
+- question: Which seat price do we charge on the business plan?
+  tables: [analytics.plan_prices, analytics.plans]
+- question: How many seats did each account buy?
+  tables: [analytics.subscriptions]
+- question: Is the customer on monthly or annual billing?
+  tables: [analytics.subscriptions]
+
+# --- churn and retention -------------------------------------------------------------
+- question: logos we lost last month
+  tables: [analytics.subscription_events]
+  metrics: [churned_accounts]
+- question: What is our monthly churn rate?
+  tables: [analytics.subscription_events]
+  metrics: [logo_churn_rate]
+- question: Why did customers cancel?
+  tables: [analytics.subscription_events]
+  metrics: [churned_accounts]
+- question: revenue retention over the last twelve months
+  tables: [analytics.subscriptions]
+  metrics: [net_revenue_retention]
+- question: Are existing customers growing or shrinking in dollar terms?
+  tables: [analytics.subscriptions]
+  metrics: [net_revenue_retention]
+- question: How much of our starting revenue did we keep, ignoring upsell?
+  tables: [analytics.subscriptions]
+  metrics: [gross_revenue_retention]
+- question: How many accounts cancelled in Q3?
+  tables: [analytics.subscription_events]
+  metrics: [churned_accounts]
+- question: Show the MRR waterfall for November
+  tables: [analytics.subscription_events]
+  metrics: [mrr_movements]
+- question: How much new MRR did upgrades and extra seats add?
+  tables: [analytics.subscription_events]
+  metrics: [mrr_movements]
+- question: How much recurring revenue did we lose to downgrades?
+  tables: [analytics.subscription_events]
+  metrics: [mrr_movements]
+- question: Did any customers come back after leaving?
+  tables: [analytics.subscription_events]
+
+# --- billing and cash ----------------------------------------------------------------
+- question: how much did we bill last quarter
+  tables: [analytics.invoices]
+  metrics: [billings]
+- question: Total invoiced revenue this year
+  tables: [analytics.invoices]
+  metrics: [billings]
+- question: How much cash did we receive in October?
+  tables: [analytics.payments]
+  metrics: [collections]
+- question: Which invoices are overdue?
+  tables: [analytics.invoices]
+- question: What share of payments come in by wire versus card?
+  tables: [analytics.payments]
+  metrics: [collections]
+- question: How much revenue did we make in November?
+  tables: [analytics.invoices, analytics.payments, analytics.subscriptions]
+  metrics: [mrr, billings, collections]
+- question: Which invoices were never collected?
+  tables: [analytics.invoices, analytics.payments]
+
+# --- sales pipeline ------------------------------------------------------------------
+- question: What is the win rate on enterprise deals?
+  tables: [analytics.opportunities]
+  metrics: [win_rate]
+- question: How many deals did we close versus lose last quarter?
+  tables: [analytics.opportunities]
+  metrics: [win_rate]
+- question: How much open pipeline do we have?
+  tables: [analytics.opportunities]
+  metrics: [open_pipeline]
+- question: What is the value of deals still in negotiation?
+  tables: [analytics.opportunities]
+  metrics: [open_pipeline]
+- question: Which lead source brings the best deals?
+  tables: [analytics.opportunities]
+  metrics: [win_rate]
+- question: Why do we lose deals?
+  tables: [analytics.opportunities]
+- question: Who are the top sales reps by closed deal value?
+  tables: [analytics.opportunities]
+
+# --- support -------------------------------------------------------------------------
+- question: tickets answered slowly
+  tables: [analytics.support_tickets]
+  metrics: [avg_first_response_minutes]
+- question: How quickly does support get back to customers?
+  tables: [analytics.support_tickets]
+  metrics: [avg_first_response_minutes]
+- question: How happy are customers after support interactions?
+  tables: [analytics.support_tickets]
+  metrics: [csat]
+- question: Which ticket categories get the lowest satisfaction scores?
+  tables: [analytics.support_tickets]
+  metrics: [csat]
+- question: How many urgent tickets were opened last week?
+  tables: [analytics.support_tickets]
+- question: Which accounts raise the most support requests?
+  tables: [analytics.support_tickets, analytics.accounts]
+- question: Which tickets are still waiting to be resolved?
+  tables: [analytics.support_tickets]
+
+# --- product usage and reliability ---------------------------------------------------
+- question: How many API calls did each account make yesterday?
+  tables: [analytics.daily_usage]
+- question: Daily active users trend for the last 30 days
+  tables: [analytics.daily_usage]
+- question: Which customers stopped logging in?
+  tables: [analytics.daily_usage]
+  metrics: [product_active_accounts]
+- question: How many reports were created per account this month?
+  tables: [analytics.daily_usage]
+- question: What outages did we have in EMEA?
+  tables: [analytics.incidents]
+- question: How long did the sev1 incidents last?
+  tables: [analytics.incidents]
+- question: Which users are admins on each account?
+  tables: [analytics.users]
+- question: How many users were deactivated this quarter?
+  tables: [analytics.users]
+- question: Raw login events from the last week
+  tables: [raw.usage_events]
+
+# --- accounts and dimensions ---------------------------------------------------------
+- question: Which industries have the most customers?
+  tables: [analytics.accounts, analytics.subscriptions]
+  metrics: [active_accounts]
+- question: Who is the account manager for each enterprise customer?
+  tables: [analytics.accounts]
+- question: How many customers have no region recorded?
+  tables: [analytics.accounts]
+  metrics: [active_accounts]
+- question: Contact email for the largest accounts
+  tables: [analytics.accounts]
