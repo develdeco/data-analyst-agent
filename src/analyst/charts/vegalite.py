@@ -3,11 +3,18 @@
 The agent writes the spec without data; we inline the rows, validate the spec against
 the Vega-Lite JSON schema bundled with altair (v6), and check that every encoded field
 exists in the result and that quantitative fields hold numbers.
+
+Before validation the spec gets presentation defaults from the data (`apply_defaults`):
+a missing field type, number and date formats on axes, a tooltip over the encoded fields
+and label-overlap settings. Anything the agent wrote itself is kept. Sizing and colours
+are left to the renderer (the web app sizes charts to their container and themes them;
+the HTML export uses the sizes in `reports/charts.py`).
 """
 
 from __future__ import annotations
 
 import copy
+import datetime as dt
 import json
 from functools import lru_cache
 from pathlib import Path
@@ -83,11 +90,146 @@ def check_encodings(spec: dict[str, Any], query: QueryRecord) -> list[str]:
     return errors
 
 
+# -- presentation defaults --------------------------------------------------------------
+
+_VALUE_CHANNELS = ("x", "y", "color", "size", "theta", "radius", "shape", "opacity")
+_AXIS_CHANNELS = ("x", "y")
+_DATA_DRIVERS = ("aggregate", "bin", "timeUnit")
+_MANY_CATEGORIES = 8
+_LONG_LABEL = 12
+_SEQUENCE_KEYS = ("layer", "hconcat", "vconcat", "concat")
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _parse_date(v: Any) -> dt.datetime | None:
+    if not isinstance(v, str) or len(v) < 10 or v[4:5] != "-" or v[7:8] != "-":
+        return None
+    try:
+        return dt.datetime.fromisoformat(v)
+    except ValueError:
+        return None
+
+
+def _column_values(query: QueryRecord, name: str) -> list[Any]:
+    for i, col in enumerate(query.columns):
+        if col.name == name:
+            return [row[i] for row in query.rows if row[i] is not None]
+    return []
+
+
+def _kind(values: list[Any]) -> str:
+    """Vega-Lite type implied by the values: quantitative, temporal or nominal."""
+    if values and all(_is_number(v) for v in values):
+        return "quantitative"
+    if values and all(_parse_date(v) is not None for v in values):
+        return "temporal"
+    return "nominal"
+
+
+def _number_format(values: list[Any]) -> str | None:
+    """Compact SI ticks for large magnitudes (12k, 3.4M); none for small numbers."""
+    nums = [abs(v) for v in values if _is_number(v)]
+    return "~s" if nums and max(nums) >= 10_000 else None
+
+
+def _date_format(values: list[Any]) -> str:
+    dates = [d for d in (_parse_date(v) for v in values) if d is not None]
+    if any(d.hour or d.minute or d.second for d in dates):
+        return "%b %d %H:%M"
+    if dates and all(d.day == 1 for d in dates):
+        return "%b %Y"
+    return "%b %d, %Y"
+
+
+def _tooltip_def(channel_def: dict[str, Any], kind: str, values: list[Any]) -> dict[str, Any]:
+    tip: dict[str, Any] = {
+        k: channel_def[k]
+        for k in ("field", "type", "aggregate", "timeUnit", "bin")
+        if k in channel_def
+    }
+    tip.setdefault("type", kind)
+    if "field" in tip:
+        tip["title"] = channel_def.get("title") or tip["field"]
+    else:
+        tip["title"] = "Count" if channel_def.get("aggregate") == "count" else "value"
+    if tip["type"] == "quantitative" and "bin" not in tip:
+        tip["format"] = ",.2~f"
+    elif tip["type"] == "temporal" and "timeUnit" not in tip:
+        tip["format"] = _date_format(values)
+    return tip
+
+
+def _apply_to_encoding(enc: dict[str, Any], query: QueryRecord) -> None:
+    tooltips: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for channel in _VALUE_CHANNELS:
+        d = enc.get(channel)
+        if not isinstance(d, dict):
+            continue
+        field = d.get("field")
+        values = _column_values(query, field) if isinstance(field, str) else []
+        kind = d.get("type") or (_kind(values) if values else "quantitative")
+        if "type" not in d and isinstance(field, str) and not any(k in d for k in _DATA_DRIVERS):
+            d["type"] = kind
+        if channel in _AXIS_CHANNELS and isinstance(field, str) and d.get("axis", {}) is not None:
+            axis = d.setdefault("axis", {})
+            if kind == "quantitative" and "format" not in axis and "aggregate" not in d:
+                fmt = _number_format(values)
+                if fmt:
+                    axis["format"] = fmt
+            elif kind == "temporal" and "format" not in axis and "timeUnit" not in d:
+                axis["format"] = _date_format(values)
+            elif kind in ("nominal", "ordinal") and channel == "x" and "labelAngle" not in axis:
+                labels = {str(v) for v in values}
+                longest = max((len(x) for x in labels), default=0)
+                if len(labels) > _MANY_CATEGORIES or (len(labels) > 5 and longest > _LONG_LABEL):
+                    axis["labelAngle"] = -40
+            if not axis:
+                del d["axis"]
+        key = f"{field}|{d.get('aggregate')}|{d.get('timeUnit')}"
+        if (isinstance(field, str) or d.get("aggregate") == "count") and key not in seen:
+            seen.add(key)
+            tooltips.append(_tooltip_def(d, kind, values))
+    if tooltips and "tooltip" not in enc:
+        enc["tooltip"] = tooltips
+
+
+def apply_defaults(spec: dict[str, Any], query: QueryRecord) -> dict[str, Any]:
+    """Copy of `spec` with presentation defaults from the data (see module docstring)."""
+    out = copy.deepcopy(spec)
+
+    def visit(node: Any) -> None:
+        if not isinstance(node, dict):
+            return
+        if isinstance(node.get("encoding"), dict):
+            _apply_to_encoding(node["encoding"], query)
+        for key in _SEQUENCE_KEYS:
+            for child in node.get(key, []) or []:
+                visit(child)
+        visit(node.get("spec"))
+
+    visit(out)
+    config = out.setdefault("config", {})
+    if isinstance(config, dict):
+        axis = config.setdefault("axis", {})
+        if isinstance(axis, dict):
+            axis.setdefault("labelOverlap", True)
+            axis.setdefault("labelLimit", 180)
+        legend = config.setdefault("legend", {})
+        if isinstance(legend, dict):
+            legend.setdefault("labelLimit", 200)
+    return out
+
+
 def build_chart(
     spec: dict[str, Any], query: QueryRecord, *, chart_id: str, title: str = ""
 ) -> ChartArtifact:
     full = copy.deepcopy(spec)
     full.pop("data", None)
+    full = apply_defaults(full, query)
     full["$schema"] = VEGA_LITE_SCHEMA_URL
     if title and "title" not in full:
         full["title"] = title
