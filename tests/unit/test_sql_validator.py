@@ -55,6 +55,12 @@ POLICY = SqlPolicy(row_limit=100)
         "SELECT 'a;b' AS s",
         "SELECT $$a;b$$ AS s",
         "SELECT regexp_replace(subject, '[0-9]+', '#') FROM analytics.support_tickets",
+        "((SELECT 1))",
+        "SELECT row_to_json(ROW(1, 'x'))",
+        "SELECT CAST('10.0.0.1' AS INET), CAST('a b' AS TSVECTOR), CAST('101' AS VARBIT)",
+        "SELECT CAST('[1,5)' AS INT4RANGE), CAST('1' AS NUMRANGE), CAST('12.5' AS MONEY)",
+        "SELECT date_bin('15 minutes', TIMESTAMP '2024-01-01 10:07', TIMESTAMP '2000-01-01')",
+        "SELECT X'1F', B'1010', 1e5, 1.5",
     ],
 )
 def test_allows_read_only_selects(sql: str) -> None:
@@ -142,7 +148,7 @@ def test_allows_read_only_selects(sql: str) -> None:
         ("SELECT 'pg_roles'::regclass", "allowed"),
         ("SELECT CAST('pg_roles' AS regclass)", "allowed"),
         ("SELECT 'x'::regproc", "allowed"),
-        ("SELECT 'x'::pg_catalog.regclass", "types are not allowed"),
+        ("SELECT 'x'::pg_catalog.regclass", "only builtin types"),
         ("SELECT account_id::oid FROM analytics.accounts", "allowed"),
         ("SELECT $1", "allowed"),
         ("SELECT :name", "allowed"),
@@ -174,6 +180,27 @@ def test_allows_read_only_selects(sql: str) -> None:
         ("VALUES (1), (2)", "only SELECT"),
         ("SELECT E'\\'; DROP TABLE analytics.accounts; --'", "allowed"),
         ("(SELECT 1) LIMIT 5", "parentheses"),
+        # parentheses nested twice must not hide ORDER BY / LIMIT / OFFSET on the inner level
+        ("((SELECT account_id FROM accounts) ORDER BY account_id DESC LIMIT 5)", "parentheses"),
+        ("((SELECT 1 UNION SELECT 2) ORDER BY 1 DESC LIMIT 1)", "parentheses"),
+        ("((SELECT account_id FROM accounts) OFFSET 10)", "parentheses"),
+        ("(((SELECT 1) LIMIT 1))", "parentheses"),
+        # name resolution: a CTE only hides a table where it is in scope, and quoting counts
+        ('SELECT * FROM "Raw".x', "outside the allowed schemas"),
+        ("SELECT * FROM (WITH pg_x AS (SELECT 1) SELECT 1) a", "pg_"),
+        (
+            "SELECT * FROM (WITH security AS (SELECT 1 AS x) SELECT * FROM security) a, security.s",
+            "outside the allowed schemas",
+        ),
+        # constructs sqlglot renders differently from Postgres 16
+        ("SELECT 0o17", "decimal"),
+        ("SELECT 0x10 + 1", "decimal"),
+        ("SELECT 0b11", "decimal"),
+        ("SELECT 1_000", "decimal"),
+        ("SELECT date_bin('15 minutes', TIMESTAMP '2024-01-01', '2000-01-01')", "date_bin origin"),
+        ("SELECT 1::citext", "only builtin types"),
+        ("SELECT 1::public.foo", "only builtin types"),
+        ('SELECT 1::"tsvector"', "only builtin types"),
         ("SELECT 1 FROM", "could not parse"),
     ],
 )
@@ -276,3 +303,32 @@ def test_wrapped_limit_keeps_subquery_semantics() -> None:
     v = validate_sql("SELECT * FROM analytics.accounts LIMIT (SELECT 5)", POLICY)
     assert v.sql.endswith("AS _bounded LIMIT 101")
     assert "LIMIT (SELECT 5)" in v.sql
+
+
+@pytest.mark.parametrize(
+    ("sql", "tables"),
+    [
+        # a CTE in an inner query does not shadow the table of the same name outside it
+        (
+            "SELECT * FROM (WITH accounts AS (SELECT 1 AS x) SELECT * FROM accounts) a, accounts b",
+            ["analytics.accounts"],
+        ),
+        # quoted CTE names are case-sensitive; an unquoted reference folds to lower case
+        ('WITH "Accounts" AS (SELECT 1 AS x) SELECT * FROM accounts', ["analytics.accounts"]),
+        ('WITH "Accounts" AS (SELECT 1 AS x) SELECT * FROM "Accounts"', []),
+        ("WITH Accounts AS (SELECT 1 AS x) SELECT * FROM accounts", []),
+        # a CTE sees earlier ones only; a later one is a real table
+        ("WITH a AS (SELECT * FROM b), b AS (SELECT 1) SELECT * FROM a", ["analytics.b"]),
+        ("WITH a AS (SELECT 1), b AS (SELECT * FROM a) SELECT * FROM b", []),
+        # self reference only counts with RECURSIVE
+        ("WITH t AS (SELECT * FROM t) SELECT * FROM t", ["analytics.t"]),
+        ("WITH RECURSIVE t AS (SELECT 1 AS n UNION ALL SELECT n FROM t) SELECT * FROM t", []),
+        # a CTE is visible in nested queries of the query it belongs to
+        ("WITH c AS (SELECT 1 AS x) SELECT * FROM (SELECT * FROM c) s", []),
+    ],
+)
+def test_cte_scoping_decides_which_tables_are_qualified(sql: str, tables: list[str]) -> None:
+    validated = validate_sql(sql, POLICY)
+    assert validated.tables == tables
+    for name in tables:
+        assert name in validated.sql
