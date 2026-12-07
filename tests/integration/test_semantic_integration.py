@@ -204,3 +204,75 @@ def test_build_retriever_returns_hybrid_when_the_stack_is_up(
         assert retriever.search_metrics("annualized revenue")[0].metric.name == "arr"
     finally:
         retriever.close()
+
+
+class WiderHashEmbedder(HashEmbedder):
+    """Same algorithm, different dimension: stands in for another model or backend."""
+
+    def __init__(self) -> None:
+        super().__init__(dim=128)
+
+
+def test_different_embedder_builds_a_second_index(layer: SemanticLayer, clean_index: str) -> None:
+    base = HybridRetriever(layer, HashEmbedder(), PgVectorStore(clean_index))
+    other = HybridRetriever(layer, WiderHashEmbedder(), PgVectorStore(clean_index))
+    try:
+        assert other.index_built
+        assert other.fingerprint != base.fingerprint
+        assert counts(clean_index) == (2, 2 * len(base._docs))
+    finally:
+        base.close()
+        other.close()
+
+
+def _edited(layer: SemanticLayer, n: int) -> SemanticLayer:
+    edited = layer.model_copy(deep=True)
+    edited.metrics[0].synonyms.append(f"synthetic synonym {n}")
+    return edited
+
+
+def test_running_retriever_survives_newer_builds(layer: SemanticLayer, clean_index: str) -> None:
+    """Another process builds more than the kept number of newer indexes; the one still
+    serving queries must keep working (it is rebuilt, not silently lexical-only)."""
+    running = HybridRetriever(layer, HashEmbedder(), PgVectorStore(clean_index))
+    newer = [
+        HybridRetriever(_edited(layer, n), HashEmbedder(), PgVectorStore(clean_index))
+        for n in range(6)
+    ]
+    try:
+        with psycopg.connect(clean_index) as conn:
+            kept = conn.execute(
+                "SELECT count(*) FROM semantic_index_meta WHERE fingerprint = %s",
+                (running.fingerprint,),
+            ).fetchone()
+        assert kept is not None
+        assert kept[0] == 0  # pruned: it was not used recently
+        query = running._embedder.embed_query("logos we lost last month")
+        assert running._store.search(running.fingerprint, query, 5)  # rebuilt on demand
+        assert counts(clean_index)[0] <= 4
+    finally:
+        running.close()
+        for r in newer:
+            r.close()
+
+
+def test_reusing_an_index_marks_it_recently_used(layer: SemanticLayer, clean_index: str) -> None:
+    old = HybridRetriever(layer, HashEmbedder(), PgVectorStore(clean_index))
+    others = [
+        HybridRetriever(_edited(layer, n), HashEmbedder(), PgVectorStore(clean_index))
+        for n in range(3)
+    ]
+    reused = HybridRetriever(layer, HashEmbedder(), PgVectorStore(clean_index))  # refreshes
+    extra = HybridRetriever(_edited(layer, 99), HashEmbedder(), PgVectorStore(clean_index))
+    try:
+        assert not reused.index_built
+        with psycopg.connect(clean_index) as conn:
+            row = conn.execute(
+                "SELECT count(*) FROM semantic_index_meta WHERE fingerprint = %s",
+                (old.fingerprint,),
+            ).fetchone()
+        assert row is not None
+        assert row[0] == 1  # kept: used more recently than the first synthetic builds
+    finally:
+        for r in (old, reused, extra, *others):
+            r.close()

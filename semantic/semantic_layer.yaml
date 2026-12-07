@@ -346,8 +346,11 @@ metrics:
 
   - name: product_active_accounts
     label: Product-active accounts (28 days)
-    description: Accounts with at least one active user in the 28 days ending on the as-of date.
-    synonyms: [engaged accounts, accounts using the product, accounts logging in, inactive accounts, login activity]
+    description: >-
+      Accounts with at least one active user in the 28 days ending on the as-of date.
+      Inactive accounts are the active paying accounts that are NOT in this set; compute the
+      complement, never report this count as the inactive count.
+    synonyms: [engaged accounts, accounts using the product]
     unit: count
     sql: |
       SELECT COUNT(DISTINCT u.account_id) AS product_active_accounts
@@ -385,7 +388,7 @@ metrics:
   - name: churned_accounts
     label: Churned accounts
     description: Count of churn events (accounts that ended their last subscription) in the period.
-    synonyms: [churned customers, lost customers, lost logos, logos lost, cancellations, cancelled accounts, accounts that cancelled, customers who left, churned logos]
+    synonyms: [churned customers, lost customers, lost logos, cancellations, cancelled accounts, customers who left, churned logos]
     unit: count
     sql: |
       SELECT COUNT(*) AS churned_accounts
@@ -400,7 +403,7 @@ metrics:
       For accounts active 12 months before the as-of month end: their MRR now divided by
       their MRR then. Includes expansion, contraction and churn; excludes new accounts.
       Use month-end dates; the start date is the last day of the month 12 months earlier.
-    synonyms: [NRR, net dollar retention, NDR, net retention, revenue retention, dollar retention]
+    synonyms: [NRR, net dollar retention, NDR, net retention, dollar retention]
     unit: ratio
     sql: |
       WITH d AS (
@@ -451,7 +454,7 @@ metrics:
       Sum of mrr_delta_usd by movement type for events in the period. new = new +
       reactivation; expansion = upgrade + seat_expansion + price_increase; contraction =
       downgrade + seat_contraction; churned = churn. net_new_mrr is the sum of all four.
-    synonyms: [new mrr, expansion mrr, contraction mrr, churned mrr, net new mrr, mrr bridge, mrr waterfall, upgrades, downgrades, upsell, recurring revenue lost to downgrades, expansion revenue]
+    synonyms: [new mrr, expansion mrr, contraction mrr, churned mrr, net new mrr, mrr bridge, mrr waterfall, expansion revenue]
     unit: usd
     sql: |
       SELECT
@@ -467,7 +470,7 @@ metrics:
   - name: billings
     label: Billings (invoiced revenue)
     description: Sum of invoice amount_usd by invoice_date, excluding void invoices.
-    synonyms: [invoiced revenue, billed revenue, invoicing, bookings billed, how much we bill, amount billed, invoiced amount]
+    synonyms: [invoiced revenue, billed revenue, invoicing, bookings billed, amount billed, invoiced amount]
     unit: usd
     sql: |
       SELECT SUM(i.amount_usd) AS billings_usd
@@ -541,7 +544,7 @@ metrics:
   - name: arpa
     label: Average revenue per account (ARPA)
     description: MRR divided by active accounts on the as-of date.
-    synonyms: [average revenue per account, arpu, average mrr per customer, average revenue per customer, revenue per account]
+    synonyms: [average revenue per account, arpu, average mrr per customer, revenue per account]
     unit: usd
     sql: |
       SELECT SUM(s.mrr_usd) / NULLIF(COUNT(DISTINCT s.account_id), 0) AS arpa_usd

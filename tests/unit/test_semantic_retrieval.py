@@ -6,11 +6,12 @@ import numpy as np
 import pytest
 
 from analyst.config import REPO_ROOT, Settings
-from analyst.semantic import KeywordRetriever, SemanticLayer, load_semantic_layer
+from analyst.semantic import KeywordRetriever, SemanticLayer, load_semantic_layer, text
 from analyst.semantic.documents import build_documents, content_fingerprint, sql_tables
 from analyst.semantic.embeddings import HashEmbedder, build_embedder
 from analyst.semantic.hybrid import HybridRetriever
 from analyst.semantic.retrieval_eval import evaluate, load_cases
+from analyst.semantic.text import normalisation_version
 from analyst.semantic.vector_store import InMemoryVectorStore
 
 
@@ -72,11 +73,27 @@ def test_hash_embedder_is_deterministic_and_normalised() -> None:
     assert float(np.linalg.norm(a.embed_query(""))) == pytest.approx(1.0)
 
 
-def test_hash_vectors_are_stable_across_processes() -> None:
-    # blake2b, not hash(): pin a few components so a silent change forces a fingerprint bump.
+def test_hash_vectors_match_golden_values() -> None:
+    """blake2b, not hash(): the vector for a word is the same in every process. If this fails
+    the hash algorithm changed; bump the `hash-v1` label in HashEmbedder.model so stored
+    vectors are rebuilt, then update the golden values."""
     v = HashEmbedder().embed_query("churn")
-    assert np.flatnonzero(v).size > 0
-    assert round(float(v.sum()), 4) == round(float(HashEmbedder().embed_query("churn").sum()), 4)
+    nonzero = {int(i): round(float(v[i]), 4) for i in np.flatnonzero(v)}
+    assert nonzero == {
+        48: 0.2182,
+        76: -0.2182,
+        88: -0.2182,
+        144: 0.2182,
+        341: 0.8729,
+        376: -0.2182,
+    }
+
+
+def test_hash_model_label_tracks_text_normalisation(monkeypatch: pytest.MonkeyPatch) -> None:
+    before = normalisation_version()
+    assert before in HashEmbedder.model
+    monkeypatch.setattr(text, "STOPWORDS", text.STOPWORDS | {"extraword"})
+    assert normalisation_version() != before
 
 
 def test_fingerprint_changes_with_content_backend_and_model(layer: SemanticLayer) -> None:
@@ -148,8 +165,40 @@ def test_k_limits_results(retriever: HybridRetriever) -> None:
 
 
 def test_synonym_expansion_can_be_disabled(layer: SemanticLayer) -> None:
-    plain = HybridRetriever.in_memory(layer, HashEmbedder(), synonym_expansion=False)
-    assert plain.search_metrics("run rate")  # still works through the document text
+    on = HybridRetriever.in_memory(layer, HashEmbedder())
+    off = HybridRetriever.in_memory(layer, HashEmbedder(), synonym_expansion=False)
+    assert off._query_terms("NDR") == ["ndr"]
+    assert len(on._query_terms("NDR")) > 1
+    # "logos" is a synonym of active_accounts; only the expanded query leads with it.
+    assert on.search_metrics("logos")[0].metric.name == "active_accounts"
+    assert off.search_metrics("logos")[0].metric.name != "active_accounts"
+    assert off.search_metrics("run rate")  # still works through the document text
+
+
+def test_inactive_accounts_is_not_a_synonym_of_the_active_metric(layer: SemanticLayer) -> None:
+    metric = layer.metric("product_active_accounts")
+    assert metric is not None
+    assert not any("inactive" in s.lower() for s in metric.synonyms)
+    assert "complement" in metric.description
+
+
+# Synonyms that copied phrases from tests/data/retrieval_cases.yaml were removed (ADR 0020):
+# they made the quality floor measure the copy. Keep them out.
+REMOVED_ECHOES = {
+    "logos lost",
+    "accounts that cancelled",
+    "revenue retention",
+    "upgrades",
+    "downgrades",
+    "upsell",
+    "how much we bill",
+    "average revenue per customer",
+}
+
+
+def test_removed_echo_synonyms_stay_removed(layer: SemanticLayer) -> None:
+    present = {s.lower() for m in layer.metrics for s in m.synonyms}
+    assert not present & REMOVED_ECHOES
 
 
 def test_hash_backend_retrieval_quality_floor(layer: SemanticLayer) -> None:
@@ -157,7 +206,7 @@ def test_hash_backend_retrieval_quality_floor(layer: SemanticLayer) -> None:
     assert len(cases) >= 40
     hybrid = evaluate("hybrid(hash)", HybridRetriever.in_memory(layer, HashEmbedder()), cases)
     keyword = evaluate("keyword", KeywordRetriever(layer), cases)
-    # Measured on 2026-12-07: tables R@5 0.982 MRR 0.881; metrics R@5 0.943 MRR 0.804.
+    # Measured on 2026-12-07: tables R@5 0.991 MRR 0.859; metrics R@5 0.914 MRR 0.788.
     assert hybrid.tables.recall[5] >= 0.95
     assert hybrid.tables.mrr >= 0.85
     assert hybrid.metrics.recall[5] >= 0.90

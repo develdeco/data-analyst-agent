@@ -111,16 +111,32 @@ def test_every_table_and_column_in_sql_exists(layer: SemanticLayer) -> None:
         except OptimizeError as exc:
             pytest.fail(f"{label}: {exc}")
         known = {t.name for t in layer.tables}
+        ctes = {cte.alias for cte in tree.find_all(exp.CTE)}
         for table in tree.find_all(exp.Table):
-            if table.db:
-                assert f"{table.db}.{table.name}" in known, f"{label}: {table.sql()}"
+            if not isinstance(table.this, exp.Identifier):
+                continue  # table function such as generate_series
+            if not table.db and table.name in ctes:
+                continue
+            assert table.db, f"{label}: unqualified table {table.sql()}"
+            assert f"{table.db}.{table.name}" in known, f"{label}: {table.sql()}"
 
 
 def test_metric_dimensions_are_known(layer: SemanticLayer) -> None:
-    """A metric's breakdown is either a named dimension or a real column of some table."""
+    """A metric's breakdown is a named dimension or a column of a table the metric reads
+    (directly or through a declared join)."""
     dim_names = {d.name for d in layer.dimensions}
-    columns = {c.name for t in layer.tables for c in t.columns}
+    joined: dict[str, set[str]] = {}
+    for j in layer.joins:
+        left, right = j.left.rsplit(".", 1)[0], j.right.rsplit(".", 1)[0]
+        joined.setdefault(left, set()).add(right)
+        joined.setdefault(right, set()).add(left)
     for m in layer.metrics:
+        tables = {
+            f"{t.db}.{t.name}"
+            for t in sqlglot.parse_one(m.sql, dialect="postgres").find_all(exp.Table)
+        }
+        reachable = tables.union(*(joined.get(t, set()) for t in tables))
+        columns = {c.name for name in reachable if (t := layer.table(name)) for c in t.columns}
         for dim in m.dimensions:
             assert dim in dim_names or dim in columns, f"{m.name}: {dim}"
 

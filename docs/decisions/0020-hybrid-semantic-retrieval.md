@@ -52,18 +52,22 @@ After adding synonyms and descriptions where retrieval missed (final state):
 
 | retriever | tables R@1 / R@3 / R@5 / MRR | metrics R@1 / R@3 / R@5 / MRR |
 |---|---|---|
-| keyword | 0.586 / 0.798 / 0.866 / 0.727 | 0.624 / 0.810 / 0.895 / 0.773 |
-| hybrid(hash) | 0.729 / 0.946 / 0.982 / 0.881 | 0.681 / 0.886 / 0.943 / 0.804 |
-| hybrid(fastembed) | 0.765 / 0.964 / 0.991 / 0.909 | 0.710 / 0.914 / 0.971 / 0.841 |
+| keyword | 0.586 / 0.798 / 0.866 / 0.727 | 0.643 / 0.771 / 0.867 / 0.745 |
+| hybrid(hash) | 0.693 / 0.929 / 0.991 / 0.859 | 0.652 / 0.857 / 0.914 / 0.788 |
+| hybrid(fastembed) | 0.747 / 0.929 / 1.000 / 0.891 | 0.738 / 0.914 / 0.971 / 0.851 |
 
 A unit test pins floors for hybrid(hash) (tables R@5 >= 0.95, MRR >= 0.85; metrics R@5 >= 0.90,
-MRR >= 0.77) and requires it to beat keyword on MRR. fastembed is never run in tests (network).
+MRR >= 0.77) and requires it to beat keyword on MRR. The unit tests never load fastembed. The
+hash backend must be selected for every test that builds a container (`EMBEDDING_BACKEND=hash`
+in the test environment); otherwise `build_retriever` loads fastembed and downloads the model
+when the cache is empty, then falls back to keyword retrieval when offline.
 
 ## Consequences
 - The tuning loop is the eval: change YAML, rerun, read the misses (`--misses`). The case set
-  was written before tuning, and synonyms that merely echoed a test question verbatim were
-  removed again, but the set is small and its authors also tuned the YAML: treat the numbers as
-  a regression guard, not an unbiased estimate.
+  was written before tuning. Synonyms that were verbatim phrases of a test question (a first
+  tuning pass added some, plus a misleading "inactive accounts") were removed in review, but the
+  set is small and its authors also tuned the YAML: treat the numbers as a regression guard, not
+  an unbiased estimate.
 - Remaining misses are genuinely indirect ("average revenue per customer by plan" does not
   surface `plans`; "recurring revenue lost to downgrades" ranks `mrr_movements` below 5 with
   fastembed). Fixing them is a YAML/description job, not a retrieval-code job.
@@ -71,3 +75,10 @@ MRR >= 0.77) and requires it to beat keyword on MRR. fastembed is never run in t
   the next start (about a second with hash, a few seconds with fastembed).
 - Metric hits are never filtered by a score threshold: the tool always returns the closest k, and
   the agent judges relevance from the metric definitions.
+
+## Review follow-ups
+- The hash model label includes a digest of the token pattern, stopword set and stemmer source
+  (`text.normalisation_version`), so editing any of them re-embeds instead of leaving stale vectors.
+- Index pruning keeps the 4 most recently *used* fingerprints (`last_used_at`, refreshed on every
+  reuse). A running process whose index was pruned anyway rebuilds it on the next empty search
+  rather than degrading to lexical-only results.

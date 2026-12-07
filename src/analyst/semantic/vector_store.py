@@ -31,6 +31,10 @@ _DDL = (
         created_at  timestamptz NOT NULL DEFAULT now()
     )
     """,
+    # Pruning orders by last use, so an index a running process still serves is never the
+    # oldest. Added separately so databases created before this column keep working.
+    "ALTER TABLE semantic_index_meta"
+    " ADD COLUMN IF NOT EXISTS last_used_at timestamptz NOT NULL DEFAULT now()",
     """
     CREATE TABLE IF NOT EXISTS semantic_index_docs (
         fingerprint text NOT NULL REFERENCES semantic_index_meta (fingerprint) ON DELETE CASCADE,
@@ -112,6 +116,8 @@ class PgVectorStore:
         self._dsn = dsn
         self._pool_size = pool_size
         self._pool: ConnectionPool[Any] | None = None
+        # What this process indexed last, so a pruned index can be rebuilt on demand.
+        self._built: dict[str, tuple[Sequence[tuple[str, str]], EmbedFn, str, str, int]] = {}
 
     def ensure_index(
         self,
@@ -123,6 +129,7 @@ class PgVectorStore:
         model: str,
         dim: int,
     ) -> bool:
+        self._built[fingerprint] = (items, embed, backend, model, dim)
         built = False
         with psycopg.connect(self._dsn, autocommit=True) as conn:
             conn.execute("SELECT pg_advisory_lock(%s)", (_LOCK_KEY,))
@@ -134,7 +141,13 @@ class PgVectorStore:
                 row = conn.execute(
                     "SELECT 1 FROM semantic_index_meta WHERE fingerprint = %s", (fingerprint,)
                 ).fetchone()
-                if row is None:
+                if row is not None:
+                    conn.execute(
+                        "UPDATE semantic_index_meta SET last_used_at = now()"
+                        " WHERE fingerprint = %s",
+                        (fingerprint,),
+                    )
+                else:
                     vectors = embed([text for _, text in items])
                     with conn.transaction():
                         conn.execute(
@@ -156,7 +169,7 @@ class PgVectorStore:
                         conn.execute(
                             "DELETE FROM semantic_index_meta WHERE fingerprint NOT IN ("
                             " SELECT fingerprint FROM semantic_index_meta"
-                            " ORDER BY created_at DESC, fingerprint LIMIT %s)",
+                            " ORDER BY last_used_at DESC, fingerprint LIMIT %s)",
                             (_KEEP_FINGERPRINTS,),
                         )
                     built = True
@@ -181,14 +194,26 @@ class PgVectorStore:
     def search(self, fingerprint: str, query: Vector, limit: int) -> list[tuple[str, float]]:
         if self._pool is None:
             raise RuntimeError("ensure_index must run before search")
+        rows = self._query(fingerprint, query, limit)
+        if not rows and fingerprint in self._built:
+            # An index always holds documents, so no rows means another process pruned it
+            # (newer layer versions were built after this one started). Rebuild instead of
+            # silently serving lexical-only results.
+            log.warning("semantic index %s was pruned; rebuilding it", fingerprint)
+            items, embed, backend, model, dim = self._built[fingerprint]
+            self.ensure_index(fingerprint, items, embed, backend=backend, model=model, dim=dim)
+            rows = self._query(fingerprint, query, limit)
+        return [(str(r[0]), float(r[1])) for r in rows]
+
+    def _query(self, fingerprint: str, query: Vector, limit: int) -> list[tuple[Any, ...]]:
+        assert self._pool is not None
         with self._pool.connection() as conn:
-            rows = conn.execute(
+            return conn.execute(
                 "SELECT doc_id, 1 - (embedding <=> %s) AS similarity"
                 " FROM semantic_index_docs WHERE fingerprint = %s"
                 " ORDER BY embedding <=> %s, doc_id LIMIT %s",
                 (query, fingerprint, query, limit),
             ).fetchall()
-        return [(str(r[0]), float(r[1])) for r in rows]
 
     def close(self) -> None:
         if self._pool is not None:

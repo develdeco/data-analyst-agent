@@ -12,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from analyst.config import Settings
-from analyst.semantic.text import terms, words
+from analyst.semantic.text import normalisation_version, terms, words
 
 Vector = NDArray[np.float32]
 
@@ -48,7 +48,8 @@ class HashEmbedder:
     """
 
     backend = "hash"
-    model = "hash-v1"
+    # The label covers the text normalisation too: vectors are built from `terms`.
+    model = f"hash-v1-{normalisation_version()}"
 
     def __init__(self, dim: int = HASH_DIM) -> None:
         self._dim = dim
