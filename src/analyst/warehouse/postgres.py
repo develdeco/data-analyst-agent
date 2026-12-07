@@ -53,11 +53,14 @@ class PostgresWarehouse:
                             pgsql.Identifier(setting), pgsql.Literal(ROLE_SETTINGS[setting])
                         )
                     )
-                with conn.cursor() as cur:
-                    # No params: psycopg sends the text untouched (no %-placeholder parsing).
-                    # binary=True forces the extended protocol, which the server restricts to
-                    # a single statement: a second safety net behind the validator (ADR 0031).
-                    cur.execute(sql.encode("utf-8"), prepare=False, binary=True)
+                # Pipeline mode always uses the extended query protocol, which the server
+                # restricts to a single statement: a second safety net behind the validator.
+                # Results stay in text format, so every type arrives as Postgres prints it
+                # (binary format has no loader for records, xml, money, bit strings ...).
+                # No params: psycopg sends the text untouched (no %-placeholder parsing).
+                with conn.pipeline() as pipe, conn.cursor() as cur:
+                    cur.execute(sql.encode("utf-8"), prepare=False)
+                    pipe.sync()  # wait for the result: the description is empty until then
                     if cur.description is None:
                         raise WarehouseError("statement returned no result set")
                     columns = [

@@ -27,12 +27,19 @@ ROLE_SETTINGS: dict[str, str] = {
     "work_mem": "32MB",
     "temp_file_limit": "256MB",
     "search_path": "analytics",
+    "standard_conforming_strings": "on",
+    "backslash_quote": "off",
 }
 # Applied with SET LOCAL by the warehouse on every query (statement_timeout comes per call).
+# standard_conforming_strings, backslash_quote and search_path change how the server reads
+# the text the validator approved, so a login must not be able to bend them (ADR 0031).
 LOCAL_SETTINGS: tuple[str, ...] = (
     "idle_in_transaction_session_timeout",
     "lock_timeout",
     "work_mem",
+    "search_path",
+    "standard_conforming_strings",
+    "backslash_quote",
 )
 
 
