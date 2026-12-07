@@ -108,3 +108,63 @@ def test_all_numeric_rows_match_with_tolerance_in_any_order() -> None:
     gold = [[100.0, 5], [200.0, 6], [300.0, 7]]
     agent = [[300.4, 7], [99.9, 5], [200.2, 6]]
     assert cmp(["a", "b"], agent, ["a", "b"], gold, numeric_rel_tol=0.005).matched
+
+
+# ---- review fixes: assignment matching, identifier columns, timestamps ----------------
+
+
+def test_unordered_rows_match_as_an_assignment_not_first_fit() -> None:
+    gold_ids = [55010, 54940, 54778, 54467, 54561]
+    gold = [[i] for i in gold_ids]
+    for agent_ids in (gold_ids[::-1], gold_ids[2:] + gold_ids[:2], sorted(gold_ids)):
+        # a wide tolerance makes neighbouring ids interchangeable for a greedy matcher
+        assert cmp(["v"], [[i] for i in agent_ids], ["v"], gold, numeric_rel_tol=0.005).matched
+
+
+def test_every_permutation_of_numeric_rows_matches() -> None:
+    import itertools
+
+    gold = [[100.0], [100.4], [100.8], [101.2]]
+    for perm in itertools.permutations(gold):
+        assert cmp(["v"], [list(r) for r in perm], ["v"], gold, numeric_rel_tol=0.005).matched
+
+
+def test_identifier_columns_compare_exactly() -> None:
+    assert not cmp(["ticket_id"], [[15124]], ["ticket_id"], [[15127]]).matched
+    assert not cmp(["year"], [[2025]], ["year"], [[2026]]).matched
+    assert not cmp(["acct"], [[1003]], ["account_id"], [[1000]]).matched
+    assert cmp(["acct"], [[1000]], ["account_id"], [[1000]]).matched
+    assert not cmp(["x"], [[2], [3]], ["id"], [[3], [4]]).matched
+    # a measure column keeps its tolerance
+    assert cmp(["mrr"], [[1000.4]], ["mrr_usd"], [[1000.0]]).matched
+
+
+def test_same_day_timestamps_match_in_any_row_order() -> None:
+    gold = [[1, "2026-11-30T10:00:00-05:00"], [2, "2026-11-30T09:00:00-05:00"]]
+    agent = [[2, "2026-11-30T09:00:00-05:00"], [1, "2026-11-30T10:00:00-05:00"]]
+    assert cmp(["n", "opened_at"], agent, ["n", "opened_at"], gold).matched
+    assert cmp(["t"], [[r[1]] for r in agent], ["t"], [[r[1]] for r in gold]).matched
+
+
+def test_same_instant_with_another_offset_across_midnight_matches() -> None:
+    assert cmp(
+        ["t"], [["2026-11-01T02:00:00+00:00"]], ["t"], [["2026-10-31T22:00:00-04:00"]]
+    ).matched
+
+
+def test_renamed_reordered_indicator_columns_match() -> None:
+    n = 7
+    gold_cols = ["k", *[f"c{i}" for i in range(n)]]
+    gold = [[f"r{r}", *[1 if r == i else 0 for i in range(n)]] for r in range(n)]
+    agent_cols = [f"a{i}" for i in range(n + 1)]
+    agent = [[*reversed(row[1:]), row[0]] for row in gold]
+    assert cmp(agent_cols, agent, gold_cols, gold).matched
+
+
+def test_exhausted_search_has_its_own_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    import analyst.evals.compare as c
+
+    monkeypatch.setattr(c, "_MAX_NODES", 1)
+    res = cmp(["a", "b", "c"], [[1, 1, 1], [0, 0, 0]], ["x", "y", "z"], [[1, 1, 1], [0, 0, 0]])
+    assert not res.matched
+    assert "exhausted" in res.reason
