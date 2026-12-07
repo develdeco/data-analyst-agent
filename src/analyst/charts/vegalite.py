@@ -9,6 +9,10 @@ a missing field type, number and date formats on axes, a tooltip over the encode
 and label-overlap settings. Anything the agent wrote itself is kept. Sizing and colours
 are left to the renderer (the web app sizes charts to their container and themes them;
 the HTML export uses the sizes in `reports/charts.py`).
+
+Nothing remote survives: the rows are the only data (`data` is dropped at every level of
+the spec, not only the top) and specs that name a url, an `href` channel or an image mark
+are rejected, so neither the web app nor an export can be made to fetch a URL.
 """
 
 from __future__ import annotations
@@ -91,6 +95,39 @@ def check_encodings(spec: dict[str, Any], query: QueryRecord) -> list[str]:
     return errors
 
 
+# -- no remote loading ----------------------------------------------------------------
+
+
+def _strip_data(node: Any) -> None:
+    """Drop `data` from every level (layers, concat, facet/repeat specs, lookups)."""
+    if isinstance(node, dict):
+        node.pop("data", None)
+        for child in node.values():
+            _strip_data(child)
+    elif isinstance(node, list):
+        for child in node:
+            _strip_data(child)
+
+
+def _remote_references(node: Any, path: str = "") -> list[str]:
+    """Where the spec asks for something to be fetched: url keys, href channels, images."""
+    found: list[str] = []
+    if isinstance(node, dict):
+        mark = node.get("mark")
+        if mark == "image" or (isinstance(mark, dict) and mark.get("type") == "image"):
+            found.append(f"{path or '(root)'}: image marks load remote files")
+        for key, child in node.items():
+            here = f"{path}/{key}" if path else str(key)
+            if key in ("url", "href"):
+                found.append(f"{here}: urls and links are not allowed in a chart spec")
+            else:
+                found += _remote_references(child, here)
+    elif isinstance(node, list):
+        for i, child in enumerate(node):
+            found += _remote_references(child, f"{path}/{i}")
+    return found
+
+
 # -- presentation defaults --------------------------------------------------------------
 
 _VALUE_CHANNELS = ("x", "y", "color", "size", "theta", "radius", "shape", "opacity")
@@ -136,6 +173,18 @@ def _number_format(values: list[Any]) -> str | None:
     return "~s" if nums and max(nums) >= 10_000 else None
 
 
+_AVERAGE_LIKE = ("mean", "average", "median", "min", "max", "q1", "q3")
+
+
+def _tooltip_number_format(values: list[Any], aggregate: Any) -> str:
+    """Two decimals, but ratios keep their significant digits (0.0034 is not 0)."""
+    nums = [abs(v) for v in values if _is_number(v)]
+    if not nums or (aggregate is not None and aggregate not in _AVERAGE_LIKE) or max(nums) >= 1000:
+        return ",.2~f"
+    nonzero = [n for n in nums if n]
+    return ",.4~r" if nonzero and min(nonzero) < 1 else ",.4~f"
+
+
 def _month_boundary(d: dt.datetime) -> bool:
     """First or last day of a month: the dates of a monthly series."""
     return d.day == 1 or d.day == calendar.monthrange(d.year, d.month)[1]
@@ -152,6 +201,11 @@ def _is_monthly(values: list[Any]) -> bool:
         and all(not (d.hour or d.minute or d.second) for d in dates)
         and all(_month_boundary(d) for d in dates)
     )
+
+
+def _date_only(values: list[Any]) -> bool:
+    dates = _dates(values)
+    return bool(dates) and all(not (d.hour or d.minute or d.second) for d in dates)
 
 
 def _date_format(values: list[Any]) -> str:
@@ -175,10 +229,33 @@ def _tooltip_def(channel_def: dict[str, Any], kind: str, values: list[Any]) -> d
     else:
         tip["title"] = "Count" if channel_def.get("aggregate") == "count" else "value"
     if tip["type"] == "quantitative" and "bin" not in tip:
-        tip["format"] = ",.2~f"
+        tip["format"] = _tooltip_number_format(values, tip.get("aggregate"))
     elif tip["type"] == "temporal" and "timeUnit" not in tip:
+        if _date_only(values):
+            # date-only strings are UTC midnights: read them back in UTC
+            tip["timeUnit"] = "utcyearmonth" if _is_monthly(values) else "utcyearmonthdate"
         tip["format"] = _date_format(values)
     return tip
+
+
+_SI_LABEL_EXPR = "datum.value === 0 ? '0' : replace(datum.label, 'G', 'B')"
+
+
+def _utc_dates(d: dict[str, Any], axis: dict[str, Any], values: list[Any], *, has_range: bool) -> None:
+    """Date-only strings are UTC midnights; draw them in UTC so a month is its own month.
+
+    Monthly series (first or last day of the month) sit on their month's tick via a
+    utcyearmonth time unit; other date series use a UTC scale and a date format."""
+    scale = d.get("scale")
+    if "timeUnit" in d or (isinstance(scale, dict) and "type" in scale):
+        return
+    if scale is not None and not isinstance(scale, dict):
+        return
+    if _is_monthly(values) and not has_range:
+        d["timeUnit"] = "utcyearmonth"
+        return
+    d.setdefault("scale", {})["type"] = "utc"
+    axis.setdefault("format", _date_format(values))
 
 
 def _apply_to_encoding(enc: dict[str, Any], query: QueryRecord) -> None:
@@ -199,15 +276,17 @@ def _apply_to_encoding(enc: dict[str, Any], query: QueryRecord) -> None:
                 fmt = _number_format(values)
                 if fmt:
                     axis["format"] = fmt
-            elif kind == "temporal" and "format" not in axis and "timeUnit" not in d:
-                axis["format"] = _date_format(values)
-                if _is_monthly(values):
-                    axis.setdefault("tickCount", "month")  # one tick per month, not per week
+                    # d3 gives every tick the largest tick's prefix ("0M") and SI "G" for billions
+                    axis.setdefault("labelExpr", _SI_LABEL_EXPR)
+            elif kind == "temporal" and _date_only(values):
+                _utc_dates(d, axis, values, has_range=f"{channel}2" in enc)
             elif kind in ("nominal", "ordinal") and channel == "x" and "labelAngle" not in axis:
                 labels = {str(v) for v in values}
                 longest = max((len(x) for x in labels), default=0)
                 if len(labels) > _MANY_CATEGORIES or (len(labels) > 5 and longest > _LONG_LABEL):
                     axis["labelAngle"] = -40
+                else:
+                    axis["labelAngle"] = 0  # few short labels read flat, not at -90
             if not axis:
                 del d["axis"]
         key = f"{field}|{d.get('aggregate')}|{d.get('timeUnit')}"
@@ -252,14 +331,15 @@ def build_chart(
     spec: dict[str, Any], query: QueryRecord, *, chart_id: str, title: str = ""
 ) -> ChartArtifact:
     full = copy.deepcopy(spec)
-    full.pop("data", None)
+    _strip_data(full)
+    remote = _remote_references(full)
     full = apply_defaults(full, query)
     full["$schema"] = VEGA_LITE_SCHEMA_URL
     if title and "title" not in full:
         full["title"] = title
     names = [c.name for c in query.columns]
     full["data"] = {"values": [dict(zip(names, row, strict=True)) for row in query.rows]}
-    errors: list[str] = []
+    errors: list[str] = list(remote)
     if query.status != "ok":
         errors.append(f"query {query.query_id} did not succeed")
     errors += validate_spec(full)
