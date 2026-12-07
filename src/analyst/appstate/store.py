@@ -48,6 +48,9 @@ class ReportRecord(BaseModel):
     title: str
     markdown: str
     html: str
+    brief: str = ""
+    role: Role | None = None  # filled from the run on read
+    created_at: dt.datetime | None = None
 
 
 class AppStore(Protocol):
@@ -60,6 +63,7 @@ class AppStore(Protocol):
     def list_eval_candidates(self) -> list[EvalCandidate]: ...
     def save_report(self, report: ReportRecord) -> None: ...
     def get_report(self, report_id: str) -> ReportRecord | None: ...
+    def list_reports(self, *, limit: int = 50, role: Role | None = None) -> list[ReportRecord]: ...
 
 
 def _primary_sql(run: RunSummary) -> str | None:
@@ -107,7 +111,7 @@ class InMemoryStore:
         return self._runs.get(run_id)
 
     def list_runs(self, *, limit: int = 100, role: Role | None = None) -> list[RunSummary]:
-        runs = [r for r in self._runs.values() if role is None or r.role == role]
+        runs = [r for r in reversed(self._runs.values()) if role is None or r.role == role]
         runs.sort(
             key=lambda r: r.created_at or dt.datetime.min.replace(tzinfo=dt.UTC), reverse=True
         )
@@ -134,10 +138,23 @@ class InMemoryStore:
         return list(self._candidates)
 
     def save_report(self, report: ReportRecord) -> None:
-        self._reports[report.report_id] = report
+        with self._lock:
+            run = self._runs.get(report.run_id)
+            update: dict[str, Any] = {"role": run.role if run else report.role}
+            if report.created_at is None:
+                update["created_at"] = dt.datetime.now(dt.UTC)
+            self._reports[report.report_id] = report.model_copy(update=update)
 
     def get_report(self, report_id: str) -> ReportRecord | None:
         return self._reports.get(report_id)
+
+    def list_reports(self, *, limit: int = 50, role: Role | None = None) -> list[ReportRecord]:
+        # Newest insert first, so equal timestamps (coarse clocks) keep the right order.
+        reports = [r for r in reversed(self._reports.values()) if role is None or r.role == role]
+        reports.sort(
+            key=lambda r: r.created_at or dt.datetime.min.replace(tzinfo=dt.UTC), reverse=True
+        )
+        return reports[:limit]
 
 
 class PostgresStore:
@@ -269,15 +286,35 @@ class PostgresStore:
     def save_report(self, report: ReportRecord) -> None:
         with self._pool.connection() as conn:
             conn.execute(
-                "INSERT INTO reports (report_id, run_id, title, markdown, html) "
-                "VALUES (%s, %s, %s, %s, %s) ON CONFLICT (report_id) DO UPDATE SET "
+                "INSERT INTO reports (report_id, run_id, title, markdown, html, brief) "
+                "VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (report_id) DO UPDATE SET "
                 "markdown = EXCLUDED.markdown, html = EXCLUDED.html, title = EXCLUDED.title",
-                (report.report_id, report.run_id, report.title, report.markdown, report.html),
+                (
+                    report.report_id,
+                    report.run_id,
+                    report.title,
+                    report.markdown,
+                    report.html,
+                    report.brief,
+                ),
             )
 
     def get_report(self, report_id: str) -> ReportRecord | None:
-        rows = self._rows("SELECT * FROM reports WHERE report_id = %s", (report_id,))
+        rows = self._rows(
+            "SELECT r.*, u.role FROM reports r LEFT JOIN runs u USING (run_id) "
+            "WHERE r.report_id = %s",
+            (report_id,),
+        )
         return ReportRecord.model_validate(rows[0]) if rows else None
+
+    def list_reports(self, *, limit: int = 50, role: Role | None = None) -> list[ReportRecord]:
+        rows = self._rows(
+            "SELECT r.*, u.role FROM reports r LEFT JOIN runs u USING (run_id) "
+            "WHERE %s::text IS NULL OR u.role = %s::text "
+            "ORDER BY r.created_at DESC LIMIT %s",
+            (str(role) if role else None, str(role) if role else None, limit),
+        )
+        return [ReportRecord.model_validate(r) for r in rows]
 
 
 def ensure_database(admin_dsn: str, dbname: str) -> None:

@@ -1,7 +1,8 @@
 """Run orchestration: thread handling, event streaming, persistence of run summaries.
 
-`AnalystService.ask` is the single entry point used by the API (streamed over SSE) and
-by the eval runner (`run_ask`, which collects the stream).
+`AnalystService.ask` and `AnalystService.report` are the entry points used by the API
+(streamed over SSE) and by the eval runner (`run_ask` / `run_report`, which collect the
+stream).
 """
 
 from __future__ import annotations
@@ -17,10 +18,10 @@ from analyst.agent.graph import AgentDeps, build_ask_graph
 from analyst.agent.llm import ChatModel
 from analyst.agent.prompts import build_analyst_system_prompt
 from analyst.agent.tools import ToolRunner
-from analyst.appstate.store import AppStore
+from analyst.appstate.store import AppStore, ReportRecord
 from analyst.config import Settings
 from analyst.domain import Answer, Role, RunSummary
-from analyst.events import ErrorEvent, Event, RunFinished, RunStarted
+from analyst.events import ErrorEvent, Event, ReportReady, RunFinished, RunStarted
 from analyst.semantic.models import SemanticLayer
 from analyst.semantic.retrieval import SemanticRetriever
 from analyst.sqlsafety import AuditLog, GuardedExecutor, SqlPolicy
@@ -223,3 +224,46 @@ class AnalystService:
         summary = await asyncio.to_thread(self.store.get_run, run_id)
         assert summary is not None
         return summary, events
+
+    async def report(
+        self,
+        *,
+        brief: str,
+        role: Role,
+        user_name: str = "demo",
+        audit: AuditLog | None = None,
+    ) -> AsyncIterator[Event]:
+        """Plan and write a multi-section report from a brief, streaming progress.
+
+        Contract (implemented by the agent workstream): emits RunStarted(kind="report"),
+        then Status / Narration / ToolCall / SqlExecuted / ChartReady events as sections
+        are researched, one ReportSection per finished section (in index order), then
+        ReportReady(report_id, title, markdown) and RunFinished. Saves a RunSummary with
+        kind="report" (queries and charts of every section) and a ReportRecord whose
+        markdown and html are the exportable documents.
+        """
+        raise NotImplementedError("reports are implemented by the agent workstream")
+        yield  # pragma: no cover - makes this an async generator
+
+    async def run_report(
+        self,
+        *,
+        brief: str,
+        role: Role,
+        audit: AuditLog | None = None,
+    ) -> tuple[RunSummary, list[Event], ReportRecord | None]:
+        """Run a report to completion (evals, scripts)."""
+        events: list[Event] = []
+        run_id: str | None = None
+        report_id: str | None = None
+        async for event in self.report(brief=brief, role=role, audit=audit):
+            events.append(event)
+            if isinstance(event, RunStarted):
+                run_id = event.run_id
+            elif isinstance(event, ReportReady):
+                report_id = event.report_id
+        assert run_id is not None
+        summary = await asyncio.to_thread(self.store.get_run, run_id)
+        assert summary is not None
+        record = await asyncio.to_thread(self.store.get_report, report_id) if report_id else None
+        return summary, events, record
