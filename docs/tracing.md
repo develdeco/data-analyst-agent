@@ -10,11 +10,11 @@ keys are set, and it never makes a run fail or wait.
 |---|---|
 | Trace name, root observation | `ask` or `report` (type agent) |
 | Session | the thread id (a conversation's questions share a session) |
-| User | the user name when the caller passes `user_name` to `Tracer.run`, else the role (`finance`, `regional_emea`) |
+| User | the demo user name (the role when no name is given) |
 | Tags | role and kind |
 | Metadata | `run_id` |
 | Input | the question, or the report brief |
-| Output | set by the run when the service reports it (see Known gaps) |
+| Output | answer status and the first 2,000 characters of the answer or report (and the report title); level ERROR when the run failed |
 | `classify`, `analyst_step`, `report.plan`, `report.summary` | generations: model, prompt messages, response, usage (input, output, cache read, cache write tokens), cost in USD from `agent/pricing.py` |
 | `tool.<name>` | tool observations: input, result, WARNING level when the tool reported an error |
 | `report.section.<n>` | agent observations, one per report section, parents of that section's steps |
@@ -99,9 +99,5 @@ exporter and an unreachable Langfuse.
 
 ## Known gaps
 
-- The service never hands the final answer to the trace, so the root observation has no output.
-  `TraceHandle.update(output=...)` exists; `AnalystService` must call it (contract change).
-- `AnalystService` does not yet pass `user_name` to `Tracer.run`, so the trace user is still the role.
-  The parameter is in place (contract change in the service).
 - LangGraph node boundaries are not spans of their own: the existing call sites open spans for
   the model calls, tools and report phases, which is where the time goes.

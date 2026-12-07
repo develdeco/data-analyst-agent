@@ -24,6 +24,9 @@ web/dist/
 
 # Eval run outputs (reports are committed only when copied to evals/results/)
 evals/reports/runs/
+# oracle/saboteur runs check the harness, not the agent
+evals/reports/latest-oracle.*
+evals/reports/latest-saboteur.*
 
 # agent tooling
 .claude/worktrees/
