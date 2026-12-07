@@ -138,7 +138,7 @@ tables:
       - {name: payment_method, type: text, description: "card, ach or wire."}
 
   - name: analytics.daily_usage
-    description: Product usage per account per day (clean, deduplicated). usage_date is a reporting-time-zone date.
+    description: "Product usage per account per day (clean, deduplicated): active users, sessions, logins, API calls and reports created. usage_date is a reporting-time-zone date."
     primary_key: [account_id, usage_date]
     grain: account-day
     columns:
@@ -297,7 +297,7 @@ metrics:
       Sum of mrr_usd over subscriptions active on an as-of date. For a month use the
       month's last day as the as-of date. Break down by joining accounts (segment, region)
       or plans (plan).
-    synonyms: [monthly recurring revenue, recurring revenue, run rate, revenue run-rate]
+    synonyms: [monthly recurring revenue, recurring revenue, subscription revenue, current MRR, run rate, revenue run-rate]
     unit: usd
     sql: |
       SELECT SUM(s.mrr_usd) AS mrr_usd
@@ -320,7 +320,7 @@ metrics:
   - name: arr
     label: Annual recurring revenue (ARR)
     description: 12 x MRR on the as-of date.
-    synonyms: [annual recurring revenue, annualized revenue]
+    synonyms: [annual recurring revenue, annualized revenue, annualized run rate, annual run rate, size of the business]
     unit: usd
     sql: |
       SELECT 12 * SUM(s.mrr_usd) AS arr_usd
@@ -335,7 +335,7 @@ metrics:
       Number of accounts with an active paid subscription on the as-of date. This is the
       default meaning of "customers" and "active accounts". Product activity is a different
       metric (product_active_accounts).
-    synonyms: [customers, paying customers, customer count, logos, active customers]
+    synonyms: [customers, paying customers, customer count, logos, number of logos, active customers]
     unit: count
     sql: |
       SELECT COUNT(DISTINCT s.account_id) AS active_accounts
@@ -347,7 +347,7 @@ metrics:
   - name: product_active_accounts
     label: Product-active accounts (28 days)
     description: Accounts with at least one active user in the 28 days ending on the as-of date.
-    synonyms: [engaged accounts, accounts using the product]
+    synonyms: [engaged accounts, accounts using the product, accounts logging in, inactive accounts, login activity]
     unit: count
     sql: |
       SELECT COUNT(DISTINCT u.account_id) AS product_active_accounts
@@ -385,7 +385,7 @@ metrics:
   - name: churned_accounts
     label: Churned accounts
     description: Count of churn events (accounts that ended their last subscription) in the period.
-    synonyms: [churned customers, lost customers, cancellations, churned logos]
+    synonyms: [churned customers, lost customers, lost logos, logos lost, cancellations, cancelled accounts, accounts that cancelled, customers who left, churned logos]
     unit: count
     sql: |
       SELECT COUNT(*) AS churned_accounts
@@ -400,7 +400,7 @@ metrics:
       For accounts active 12 months before the as-of month end: their MRR now divided by
       their MRR then. Includes expansion, contraction and churn; excludes new accounts.
       Use month-end dates; the start date is the last day of the month 12 months earlier.
-    synonyms: [NRR, net dollar retention, NDR, net retention]
+    synonyms: [NRR, net dollar retention, NDR, net retention, revenue retention, dollar retention]
     unit: ratio
     sql: |
       WITH d AS (
@@ -451,7 +451,7 @@ metrics:
       Sum of mrr_delta_usd by movement type for events in the period. new = new +
       reactivation; expansion = upgrade + seat_expansion + price_increase; contraction =
       downgrade + seat_contraction; churned = churn. net_new_mrr is the sum of all four.
-    synonyms: [new mrr, expansion mrr, contraction mrr, churned mrr, net new mrr, mrr bridge, mrr waterfall]
+    synonyms: [new mrr, expansion mrr, contraction mrr, churned mrr, net new mrr, mrr bridge, mrr waterfall, upgrades, downgrades, upsell, recurring revenue lost to downgrades, expansion revenue]
     unit: usd
     sql: |
       SELECT
@@ -467,7 +467,7 @@ metrics:
   - name: billings
     label: Billings (invoiced revenue)
     description: Sum of invoice amount_usd by invoice_date, excluding void invoices.
-    synonyms: [invoiced revenue, billed revenue, invoicing, bookings billed]
+    synonyms: [invoiced revenue, billed revenue, invoicing, bookings billed, how much we bill, amount billed, invoiced amount]
     unit: usd
     sql: |
       SELECT SUM(i.amount_usd) AS billings_usd
@@ -515,7 +515,7 @@ metrics:
   - name: avg_first_response_minutes
     label: Average first response time (minutes)
     description: Average minutes between opened_at and first_response_at for tickets opened in the period (reporting time zone).
-    synonyms: [first response time, response time, frt, support responsiveness]
+    synonyms: [first response time, response time, frt, support responsiveness, how fast support replies, slow ticket responses, time to first response]
     unit: minutes
     sql: |
       SELECT AVG(EXTRACT(EPOCH FROM (t.first_response_at - t.opened_at)) / 60) AS avg_first_response_minutes
@@ -541,7 +541,7 @@ metrics:
   - name: arpa
     label: Average revenue per account (ARPA)
     description: MRR divided by active accounts on the as-of date.
-    synonyms: [average revenue per account, arpu, average mrr per customer]
+    synonyms: [average revenue per account, arpu, average mrr per customer, average revenue per customer, revenue per account]
     unit: usd
     sql: |
       SELECT SUM(s.mrr_usd) / NULLIF(COUNT(DISTINCT s.account_id), 0) AS arpa_usd
