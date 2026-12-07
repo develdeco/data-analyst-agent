@@ -234,7 +234,8 @@ docs/             dataset, tracing, ADRs, verified notes on the pinned libraries
 - A cancelled run is recorded as an error, with no queries.
 - Traces sent while a freshly started local Langfuse is still migrating may be dropped; the app is
   unaffected.
-- The CI workflows are checked with actionlint and have not run on GitHub yet.
+- CI (lint, types, 1,008 tests, web build) runs on every push to GitHub. The eval workflow is
+  manual and skips itself until an `ANTHROPIC_API_KEY` repository secret is set.
 
 ## Decisions
 
