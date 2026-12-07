@@ -31,6 +31,9 @@ export function AskScreen() {
   const nextKey = useRef(1);
   const lastTurn = useRef<HTMLElement | null>(null);
 
+  // Leaving the screen (role switch, log out) stops the run: it could not be cancelled later.
+  useEffect(() => () => abort.current?.abort(), []);
+
   // Restore the thread of this tab after a reload.
   useEffect(() => {
     const stored = sessionStorage.getItem(storageKey);
@@ -72,7 +75,7 @@ export function AskScreen() {
         );
         update(key, (v) =>
           v.status === "running"
-            ? { ...v, status: "error", error: "The connection closed before the run finished." }
+            ? { ...v, status: "error", error: v.error ?? "The connection closed before the run finished." }
             : v,
         );
       } catch (e) {

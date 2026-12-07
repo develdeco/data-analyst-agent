@@ -33,6 +33,9 @@ export function ReviewScreen({ active }: { active: boolean }) {
   const [semanticError, setSemanticError] = useState<string | null>(null);
   const [candidates, setCandidates] = useState<EvalCandidate[] | null>(null);
   const [candidatesError, setCandidatesError] = useState<string | null>(null);
+  const [lookup, setLookup] = useState<{ id: string; run: RunSummary | null } | null>(null);
+  const [status, setStatus] = useState("");
+  const [kind, setKind] = useState<"" | RunKind>("");
 
   const loadRuns = useCallback(() => {
     api<RunSummary[]>("/api/runs?limit=200")
@@ -65,7 +68,15 @@ export function ReviewScreen({ active }: { active: boolean }) {
     }
   }, [panel, semantic, active]);
 
-  const run = selected ? (runs?.find((r) => r.run_id === selected) ?? null) : null;
+  // A candidate can point at a run older than the 200 listed: fetch that one by id.
+  const listed = selected ? (runs?.find((r) => r.run_id === selected) ?? null) : null;
+  useEffect(() => {
+    if (!selected || !runs || listed || lookup?.id === selected) return;
+    api<RunSummary>(`/api/runs/${selected}`)
+      .then((r) => setLookup({ id: selected, run: r }))
+      .catch(() => setLookup({ id: selected, run: null }));
+  }, [selected, runs, listed, lookup]);
+  const run = listed ?? (lookup?.id === selected ? lookup.run : null);
 
   return (
     <main className="page review">
@@ -92,12 +103,22 @@ export function ReviewScreen({ active }: { active: boolean }) {
       </div>
 
       {panel === "runs" && !selected && (
-        <RunsTable runs={runs} error={runsError} onOpen={setSelected} onReload={loadRuns} />
+        <RunsTable
+          runs={runs}
+          error={runsError}
+          onOpen={setSelected}
+          onReload={loadRuns}
+          filters={{ status, kind, setStatus, setKind }}
+        />
       )}
       {panel === "runs" && selected && (
         <RunDetail
           run={run}
-          loading={!runs}
+          loading={!runs || (!listed && lookup?.id !== selected)}
+          onSaved={() => {
+            loadRuns();
+            loadCandidates();
+          }}
           onBack={() => setSelected(null)}
         />
       )}
@@ -123,14 +144,20 @@ function RunsTable({
   error,
   onOpen,
   onReload,
+  filters: { status, kind, setStatus, setKind },
 }: {
   runs: RunSummary[] | null;
   error: string | null;
   onOpen: (id: string) => void;
   onReload: () => void;
+  /** Held by the screen so they survive opening a run and coming back. */
+  filters: {
+    status: string;
+    kind: "" | RunKind;
+    setStatus: (s: string) => void;
+    setKind: (k: "" | RunKind) => void;
+  };
 }) {
-  const [status, setStatus] = useState("");
-  const [kind, setKind] = useState<"" | RunKind>("");
   const shown = useMemo(
     () => (runs ?? []).filter((r) => (!status || r.status === status) && (!kind || r.kind === kind)),
     [runs, status, kind],
@@ -239,10 +266,12 @@ function RunsTable({
 function RunDetail({
   run,
   loading,
+  onSaved,
   onBack,
 }: {
   run: RunSummary | null;
   loading: boolean;
+  onSaved: () => void;
   onBack: () => void;
 }) {
   if (!run) {
@@ -295,7 +324,7 @@ function RunDetail({
       <AnswerBody view={view} allowFeedback={false} />
       {run.status !== "running" && (
         <div className="answer-foot">
-          <Feedback runId={run.run_id} />
+          <Feedback runId={run.run_id} onSaved={onSaved} />
         </div>
       )}
 

@@ -241,7 +241,9 @@ def _tooltip_def(channel_def: dict[str, Any], kind: str, values: list[Any]) -> d
 _SI_LABEL_EXPR = "datum.value === 0 ? '0' : replace(datum.label, 'G', 'B')"
 
 
-def _utc_dates(d: dict[str, Any], axis: dict[str, Any], values: list[Any], *, has_range: bool) -> None:
+def _utc_dates(
+    d: dict[str, Any], axis: dict[str, Any], values: list[Any], *, has_range: bool
+) -> None:
     """Date-only strings are UTC midnights; draw them in UTC so a month is its own month.
 
     Monthly series (first or last day of the month) sit on their month's tick via a

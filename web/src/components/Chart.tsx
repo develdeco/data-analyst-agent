@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Loader } from "vega";
 import type { VisualizationSpec } from "vega-embed";
 import type { ChartArtifact } from "../api/types";
 import { useColorScheme } from "./basics";
@@ -61,6 +62,14 @@ export function responsiveSpec(spec: Record<string, unknown>): Record<string, un
   return out;
 }
 
+/** A loader that refuses every URL: a chart draws the rows it was given, nothing else (a spec
+ * written by the model must not be able to make the browser fetch data or images). */
+export function offlineLoader(load: () => Loader): Loader {
+  const l = load();
+  l.sanitize = () => Promise.reject(new Error("remote loading is disabled in charts"));
+  return l;
+}
+
 export function Chart({ chart }: { chart: ChartArtifact }) {
   const host = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -73,14 +82,15 @@ export function Chart({ chart }: { chart: ChartArtifact }) {
     let finalize: (() => void) | undefined;
     let observer: ResizeObserver | undefined;
     setError(null);
-    void import("vega-embed")
-      .then(({ default: embed }) =>
+    void Promise.all([import("vega-embed"), import("vega")])
+      .then(([{ default: embed }, { loader }]) =>
         embed(el, responsiveSpec(chart.spec) as VisualizationSpec, {
           actions: false,
           renderer: "svg",
           mode: "vega-lite",
           config: themeConfig(),
           tooltip: { theme: scheme },
+          loader: offlineLoader(loader),
         }),
       )
       .then((result) => {

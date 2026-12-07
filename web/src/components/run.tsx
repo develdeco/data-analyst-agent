@@ -135,7 +135,11 @@ export function VerificationBadge({ answer }: { answer: Answer }) {
   }
   return (
     <div className="verify tone-good" role="status">
-      <strong>All {formatInt(v.numbers_checked)} numbers verified</strong>
+      <strong>
+        {v.numbers_checked === 1
+          ? "The 1 number is verified"
+          : `All ${formatInt(v.numbers_checked)} numbers verified`}
+      </strong>
       <span>each one appears in a query result.</span>
     </div>
   );
@@ -162,7 +166,7 @@ export function RunMeta({ view }: { view: RunView }) {
   );
 }
 
-export function Feedback({ runId }: { runId: string }) {
+export function Feedback({ runId, onSaved }: { runId: string; onSaved?: () => void }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -179,6 +183,7 @@ export function Feedback({ runId }: { runId: string }) {
           body: JSON.stringify({ verdict: "wrong", note }),
         }),
       );
+      onSaved?.();
     } catch (e) {
       setError(errorMessage(e));
     } finally {

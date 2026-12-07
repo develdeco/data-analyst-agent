@@ -1,6 +1,9 @@
 import type { Cell, EvalCandidate } from "../api/types";
 
+// Ratios are the evidence a verified "1.23%" is checked against: keep their digits.
 const grouped = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
+const fractions = new Intl.NumberFormat("en-US", { maximumFractionDigits: 4 });
+const small = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 4 });
 const plain = new Intl.NumberFormat("en-US", { maximumFractionDigits: 6, useGrouping: false });
 
 /** Identifier-like columns are not quantities: no thousands separators. */
@@ -10,9 +13,22 @@ export function isIdColumn(name: string): boolean {
 
 export function formatCell(value: Cell, column: string): string {
   if (value === null) return "-";
-  if (typeof value === "number") return isIdColumn(column) ? plain.format(value) : grouped.format(value);
+  if (typeof value === "number") return isIdColumn(column) ? plain.format(value) : formatNumber(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   return value;
+}
+
+/** Two decimals for large values; four digits of precision where the value is small. */
+export function formatNumber(v: number): string {
+  const a = Math.abs(v);
+  if (a === 0 || a >= 1000) return grouped.format(v);
+  return (a < 1 ? small : fractions).format(v);
+}
+
+/** "Finance analyst: sees every region" -> "Sees every region" (the role is named beside it). */
+export function describeRole(description: string): string {
+  const text = description.replace(/^[^:]*:\s*/, "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 export function formatInt(n: number): string {
@@ -34,7 +50,7 @@ export function formatDuration(ms: number): string {
 export function formatTime(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-US", {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -73,14 +89,15 @@ export function candidateYaml(c: EvalCandidate): string {
     "  turns:",
     ...c.turns.map((t) => `    - ${q(t)}`),
     "  expected: answer",
+    // EvalCase rejects expected=answer without gold_sql, so there is always a block
+    c.agent_sql
+      ? "  # the agent's SQL was marked wrong: replace it with the correct gold SQL"
+      : "  # TODO: no SQL was recorded for this run; write the gold SQL",
+    "  gold_sql: |-",
+    ...(c.agent_sql ? c.agent_sql.split("\n") : ["select 1  # TODO"]).map((l) =>
+      `    ${l}`.trimEnd(),
+    ),
   ];
-  if (c.agent_sql) {
-    lines.push(
-      "  # the agent's SQL was marked wrong: replace it with the correct gold SQL",
-      "  gold_sql: |-",
-      ...c.agent_sql.split("\n").map((l) => `    ${l}`.trimEnd()),
-    );
-  }
   if (c.note) lines.push(`  notes: ${q(c.note)}`);
   lines.push(`  tags: [user-feedback]`);
   return lines.join("\n") + "\n";

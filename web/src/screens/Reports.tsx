@@ -67,6 +67,8 @@ export function ReportsScreen() {
       .catch((e: unknown) => setListError(errorMessage(e)));
   }, []);
   useEffect(refresh, [refresh]);
+  // Leaving the screen (role switch, log out) cancels the run instead of paying for it.
+  useEffect(() => () => abort.current?.abort(), []);
 
   async function generate(text: string) {
     const b = text.trim();
@@ -292,15 +294,17 @@ function LiveReport({ view }: { view: RunView }) {
       {view.error && <ErrorBanner title="The report failed">{view.error}</ErrorBanner>}
       {failed && view.answer && <ErrorBanner title="No report">{view.answer.answer_markdown}</ErrorBanner>}
       {view.status === "cancelled" && <div className="banner tone-muted">Cancelled.</div>}
+      {view.sections.map((s) => (
+        <Section key={s.index} s={s} view={view} />
+      ))}
+      {/* After the sections: the summary is written last, so it arrives below them and
+          nothing already on screen moves. */}
       {view.report && (
         <div className="report-summary">
           <h3>Executive summary</h3>
           {summary ? <Markdown source={summary} /> : <p className="muted">No summary.</p>}
         </div>
       )}
-      {view.sections.map((s) => (
-        <Section key={s.index} s={s} view={view} />
-      ))}
       {view.status === "running" && view.sections.length === 0 && (
         <p className="muted small">Sections appear here as soon as each one is verified.</p>
       )}

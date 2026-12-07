@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { Role } from "../api/types";
 import { errorMessage } from "../api/client";
 import { ErrorBanner } from "../components/basics";
-import { ROLE_LABEL } from "../lib/format";
+import { ROLE_LABEL, describeRole } from "../lib/format";
 
 export function LoginScreen({
   roles,
@@ -64,7 +64,7 @@ export function LoginScreen({
                 onChange={() => setRole(r)}
               />
               <span className="role-card-title">{ROLE_LABEL[r] ?? r}</span>
-              <span className="role-card-desc">{roles[r]}</span>
+              <span className="role-card-desc">{describeRole(roles[r] ?? "")}</span>
             </label>
           ))}
         </fieldset>

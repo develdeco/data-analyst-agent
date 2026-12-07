@@ -259,7 +259,10 @@ def test_small_ratios_keep_their_significant_digits_in_tooltips() -> None:
     tips = {t["field"]: t for t in enc(build_chart(spec, rates, chart_id="c").spec, "tooltip")}
     assert tips["rate"]["format"] == ",.4~r"  # d3: 0.0034 -> "0.0034", never "0"
     mid = query([("k", "text"), ("v", "numeric")], [["a", 1.0345], ["b", 12.5]])
-    mid_spec = {**spec, "encoding": {**spec["encoding"], "y": {"field": "v", "type": "quantitative"}}}
+    mid_spec = {
+        **spec,
+        "encoding": {**spec["encoding"], "y": {"field": "v", "type": "quantitative"}},
+    }
     tips = {t["field"]: t for t in enc(build_chart(mid_spec, mid, chart_id="c").spec, "tooltip")}
     assert tips["v"]["format"] == ",.4~f"
 

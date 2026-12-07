@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, errorMessage } from "./api/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, errorMessage, ROLE_CONFLICT_EVENT, setExpectedRole } from "./api/client";
 import type { Role, Session } from "./api/types";
 import { ErrorBanner, Spinner } from "./components/basics";
-import { ROLE_LABEL } from "./lib/format";
+import { ROLE_LABEL, describeRole } from "./lib/format";
 import { AskScreen } from "./screens/Ask";
 import { LoginScreen } from "./screens/Login";
 import { ReportsScreen } from "./screens/Reports";
@@ -19,12 +19,6 @@ const TABS: { id: Tab; label: string }[] = [
 function tabFromHash(): Tab {
   const m = /^#\/(ask|reports|review)/.exec(window.location.hash);
   return (m?.[1] as Tab | undefined) ?? "ask";
-}
-
-/** "Finance analyst: sees every region" -> "Sees every region" (the role is named beside it). */
-function describeRole(description: string): string {
-  const text = description.replace(/^[^:]*:\s*/, "");
-  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 function useTab(): [Tab, (t: Tab) => void] {
@@ -45,21 +39,65 @@ function useTab(): [Tab, (t: Tab) => void] {
 export function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // One place sets the session, so the role sent with requests always matches the one shown.
+  const applySession = useCallback((s: Session) => {
+    setExpectedRole(s.role);
+    setSession(s);
+  }, []);
 
   useEffect(() => {
     api<Session>("/api/session")
-      .then(setSession)
+      .then(applySession)
       .catch((e: unknown) => setError(errorMessage(e)));
-  }, []);
+  }, [applySession]);
 
-  const login = useCallback(async (userName: string, role: Role) => {
-    setSession(
-      await api<Session>("/api/session", {
-        method: "POST",
-        body: JSON.stringify({ user_name: userName, role }),
-      }),
-    );
-  }, []);
+  // The session cookie is shared by every tab: pick up a role switched or cleared elsewhere
+  // when this tab regains focus, and when a request is refused because of it.
+  const current = useRef<Session | null>(null);
+  current.current = session;
+  useEffect(() => {
+    const resync = () => {
+      api<Session>("/api/session")
+        .then((s) => {
+          const before = current.current;
+          if (before && (s.role !== before.role || s.user_name !== before.user_name)) {
+            setNotice(
+              s.role
+                ? `The role was changed in another tab. Now viewing as ${ROLE_LABEL[s.role] ?? s.role}.`
+                : "You were logged out in another tab.",
+            );
+            applySession(s);
+          }
+        })
+        .catch(() => undefined);
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") resync();
+    };
+    window.addEventListener(ROLE_CONFLICT_EVENT, resync);
+    window.addEventListener("focus", resync);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener(ROLE_CONFLICT_EVENT, resync);
+      window.removeEventListener("focus", resync);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [applySession]);
+
+  const login = useCallback(
+    async (userName: string, role: Role) => {
+      setNotice(null);
+      applySession(
+        await api<Session>("/api/session", {
+          method: "POST",
+          body: JSON.stringify({ user_name: userName, role }),
+        }),
+      );
+    },
+    [applySession],
+  );
 
   if (error) {
     return (
@@ -87,10 +125,16 @@ export function App() {
     <SessionContext.Provider value={state}>
       <Shell
         state={state}
+        notice={notice}
         onSwitchRole={(r) => login(state.userName, r)}
         onLogout={async () => {
           await api("/api/session", { method: "DELETE" });
-          setSession({ ...session, user_name: null, role: null });
+          // threads belong to the person who started them, not to the tab
+          for (const k of Object.keys(sessionStorage)) {
+            if (k.startsWith("analyst.thread.")) sessionStorage.removeItem(k);
+          }
+          setNotice(null);
+          applySession({ ...session, user_name: null, role: null });
         }}
       />
     </SessionContext.Provider>
@@ -99,10 +143,12 @@ export function App() {
 
 function Shell({
   state,
+  notice,
   onSwitchRole,
   onLogout,
 }: {
   state: SessionState;
+  notice: string | null;
   onSwitchRole: (r: Role) => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
@@ -160,6 +206,11 @@ function Shell({
         Viewing data as <strong>{ROLE_LABEL[state.role] ?? state.role}</strong>.{" "}
         <span>{describeRole(state.roles[state.role] ?? "")}</span>
       </div>
+      {notice && (
+        <div className="banner tone-warn" role="status">
+          {notice}
+        </div>
+      )}
       {switchError && <ErrorBanner>{switchError}</ErrorBanner>}
       {/* Keyed by role: switching roles starts fresh threads and drops every cached result. */}
       <div key={state.role} className="screens">

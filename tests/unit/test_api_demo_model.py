@@ -64,6 +64,13 @@ async def test_bare_revenue_asks_and_the_choice_continues_the_thread() -> None:
     clar = next(e for e in events if isinstance(e, Clarification))
     assert clar.options == CLARIFY_OPTIONS
     assert not first.queries
+    second, _ = await svc.run_ask(
+        question=CLARIFY_OPTIONS[0], role=Role.FINANCE, thread_id=first.thread_id
+    )
+    assert second.thread_id == first.thread_id
+    assert second.status == "answered"
+    assert second.queries
+    assert "mrr" in second.queries[0].sql.lower()
 
 
 async def test_report_has_three_sections_and_a_summary() -> None:

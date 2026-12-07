@@ -8,6 +8,20 @@ export class ApiError extends Error {
   }
 }
 
+let expectedRole: string | null = null;
+
+/** The role the UI is showing. Sent with every request: the session cookie is shared by all
+ * tabs, so the server answers 409 when another tab has switched role since. */
+export function setExpectedRole(role: string | null): void {
+  expectedRole = role;
+}
+
+export const ROLE_CONFLICT_EVENT = "analyst:role-conflict";
+
+function roleHeader(): Record<string, string> {
+  return expectedRole ? { "X-Expected-Role": expectedRole } : {};
+}
+
 async function failure(resp: Response): Promise<ApiError> {
   const text = await resp.text();
   let message = text;
@@ -18,6 +32,7 @@ async function failure(resp: Response): Promise<ApiError> {
   } catch {
     // not JSON: keep the raw text
   }
+  if (resp.status === 409) window.dispatchEvent(new Event(ROLE_CONFLICT_EVENT));
   return new ApiError(resp.status, message || resp.statusText);
 }
 
@@ -30,7 +45,7 @@ export async function streamEvents(
 ): Promise<void> {
   const resp = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...roleHeader() },
     body: JSON.stringify(body),
     signal,
   });
@@ -63,7 +78,7 @@ export async function streamEvents(
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const resp = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: { "Content-Type": "application/json", ...roleHeader(), ...(init?.headers ?? {}) },
   });
   if (!resp.ok) throw await failure(resp);
   return (await resp.json()) as T;

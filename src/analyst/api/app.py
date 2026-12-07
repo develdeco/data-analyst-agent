@@ -89,6 +89,10 @@ class FeedbackOut(BaseModel):
     candidate: EvalCandidate | None
 
 
+def _user_name(cookie: str | None) -> str:
+    return unquote(cookie) if cookie else "demo"
+
+
 def _container(request: Request) -> Container:
     return request.app.state.container
 
@@ -200,7 +204,7 @@ async def ask(
         question=body.question,
         role=role,
         thread_id=body.thread_id,
-        user_name=unquote(demo_user) if demo_user else "demo",
+        user_name=_user_name(demo_user),
     )
     try:
         async for item in _relay(events, c.store):
@@ -216,7 +220,7 @@ async def create_report(
     role: RoleDep,
     demo_user: Annotated[str | None, Cookie()] = None,
 ) -> AsyncIterator[ServerSentEvent]:
-    events = c.service.report(brief=body.brief, role=role, user_name=unquote(demo_user) if demo_user else "demo")
+    events = c.service.report(brief=body.brief, role=role, user_name=_user_name(demo_user))
     async for item in _relay(events, c.store):
         yield item
 
