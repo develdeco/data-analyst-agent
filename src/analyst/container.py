@@ -12,7 +12,7 @@ from analyst.config import Settings, get_settings
 from analyst.domain import Role
 from analyst.semantic import KeywordRetriever, SemanticLayer, SemanticRetriever, load_semantic_layer
 from analyst.semantic.hybrid import HybridRetriever
-from analyst.tracing import NoopTracer, Tracer
+from analyst.tracing import Tracer, create_tracer
 from analyst.warehouse.base import Warehouse
 
 log = logging.getLogger(__name__)
@@ -50,7 +50,8 @@ def build_retriever(settings: Settings, layer: SemanticLayer) -> SemanticRetriev
 
 
 def build_tracer(settings: Settings) -> Tracer:
-    return NoopTracer()
+    """Langfuse tracer when both keys are set, else the no-op."""
+    return create_tracer(settings)
 
 
 def build_container(
