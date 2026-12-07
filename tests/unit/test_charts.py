@@ -37,7 +37,7 @@ LINE = {
 }
 
 
-def enc(chart_spec: dict[str, Any], channel: str) -> dict[str, Any]:
+def enc(chart_spec: dict[str, Any], channel: str) -> Any:
     return chart_spec["encoding"][channel]
 
 

@@ -116,7 +116,8 @@ def test_report_stream_framing_and_order() -> None:
         assert [s["title"] for s in sections] == ["Customers", "Billing", "Support"]
         last_section = max(i for i, t in enumerate(types) if t == "report_section")
         assert last_section < types.index("report")
-        assert "chart" in types and "sql" in types
+        assert "chart" in types
+        assert "sql" in types
         ready = events[-2][1]
         assert ready["report_id"] == report_id
         assert ready["title"] == TITLE
@@ -284,7 +285,7 @@ def test_ask_still_streams_and_a_second_role_cannot_use_the_thread() -> None:
     with TestClient(app) as client:
         login(client)
         events = parse_sse(client.post("/api/ask", json={"question": "weather?"}).text)
-        assert [n for n, _ in events][0] == "run_started"
+        assert events[0][0] == "run_started"
         assert all(n == d["type"] for n, d in events)
         thread_id = events[0][1]["thread_id"]
         assert client.get(f"/api/threads/{thread_id}").json()["runs"][0]["status"] == (

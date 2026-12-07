@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 
 from analyst.api.app import _relay
@@ -56,10 +57,8 @@ async def test_client_leaving_mid_run_marks_the_run_instead_of_leaving_it_runnin
     task = asyncio.create_task(consume())
     await asyncio.sleep(0.05)
     task.cancel()
-    try:
+    with contextlib.suppress(asyncio.CancelledError):
         await task
-    except asyncio.CancelledError:
-        pass
     assert closed.is_set()
     run = store.get_run("run_1")
     assert run is not None

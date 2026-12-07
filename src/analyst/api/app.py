@@ -8,7 +8,7 @@ import datetime as dt
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Callable
-from contextlib import aclosing, asynccontextmanager
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -154,16 +154,18 @@ async def _relay(events: AsyncIterator[Event], store: AppStore) -> AsyncIterator
     run_id: str | None = None
     finished = False
     try:
-        async with aclosing(events):
-            async for event in events:
-                if isinstance(event, RunStarted):
-                    run_id = event.run_id
-                elif isinstance(event, RunFinished):
-                    finished = True
-                yield _sse(event)
+        async for event in events:
+            if isinstance(event, RunStarted):
+                run_id = event.run_id
+            elif isinstance(event, RunFinished):
+                finished = True
+            yield _sse(event)
     finally:
-        if run_id is not None and not finished:
-            with anyio.CancelScope(shield=True):
+        with anyio.CancelScope(shield=True):
+            aclose = getattr(events, "aclose", None)
+            if aclose is not None:
+                await aclose()
+            if run_id is not None and not finished:
                 await asyncio.to_thread(_mark_interrupted, store, run_id)
 
 
