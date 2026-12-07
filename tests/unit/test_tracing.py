@@ -195,6 +195,23 @@ def test_flush_does_not_wait_for_a_slow_exporter() -> None:
     assert time.perf_counter() - start < 0.5
 
 
+def test_unreachable_langfuse_does_not_slow_or_fail_the_app() -> None:
+    # the real OTLP exporter, pointed at a port nothing listens on
+    t = LangfuseTracer.create(
+        public_key=f"pk-lf-{uuid.uuid4().hex[:8]}",
+        secret_key="sk-lf-test",
+        base_url="http://127.0.0.1:1",
+    )
+    start = time.perf_counter()
+    for i in range(20):
+        run = t.run(run_id=f"r{i}", thread_id="t", role="finance", kind="ask", question="q")
+        with run, t.span("step", kind="tool") as s:
+            s.update(output="ok")
+        t.flush()
+    assert time.perf_counter() - start < 2.0
+    t.shutdown()
+
+
 def test_trace_url_without_project_id_uses_redirect_route() -> None:
     t = LangfuseTracer(object(), base_url="http://lf:3000/")
     assert t.trace_url("abc") == "http://lf:3000/trace/abc"

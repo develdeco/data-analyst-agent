@@ -160,10 +160,12 @@ class LangfuseTracer:
         client: Any,
         *,
         base_url: str | None = None,
+        public_url: str | None = None,
         project_id: str | None = None,
     ) -> None:
         self._lf = client
-        self._base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        # links are opened in a browser, which may reach Langfuse at another address
+        self._base_url = (public_url or base_url or DEFAULT_BASE_URL).rstrip("/")
         self._project_id = project_id
         self._flush_busy = threading.Lock()
 
@@ -174,6 +176,7 @@ class LangfuseTracer:
         public_key: str,
         secret_key: str,
         base_url: str | None = None,
+        public_url: str | None = None,
         project_id: str | None = None,
         **client_kwargs: Any,
     ) -> LangfuseTracer:
@@ -186,7 +189,7 @@ class LangfuseTracer:
             timeout=EXPORT_TIMEOUT_S,
             **client_kwargs,
         )
-        return cls(client, base_url=base_url, project_id=project_id)
+        return cls(client, base_url=base_url, public_url=public_url, project_id=project_id)
 
     def trace_url(self, trace_id: str) -> str:
         """No network: with a project id the direct link, else Langfuse's redirect route."""

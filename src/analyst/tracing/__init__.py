@@ -33,6 +33,7 @@ def create_tracer(settings: Settings) -> Tracer:
             public_key=settings.langfuse_public_key or "",
             secret_key=settings.langfuse_secret_key.get_secret_value(),
             base_url=base_url,
+            public_url=os.environ.get("LANGFUSE_PUBLIC_URL") or None,
             project_id=os.environ.get("LANGFUSE_PROJECT_ID") or None,
         )
     except Exception as exc:
