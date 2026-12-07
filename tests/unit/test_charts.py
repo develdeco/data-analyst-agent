@@ -116,6 +116,26 @@ def test_monthly_dates_and_large_numbers_get_axis_formats() -> None:
     assert enc(chart.spec, "y")["axis"]["format"] == "~s"
 
 
+def test_month_end_dates_are_a_monthly_axis() -> None:
+    ends = query(
+        [("d", "date"), ("n", "int4")],
+        [["2026-01-31", 1], ["2026-02-28", 2], ["2026-03-31", 3]],
+    )
+    spec = {
+        "mark": "line",
+        "encoding": {
+            "x": {"field": "d", "type": "temporal"},
+            "y": {"field": "n", "type": "quantitative"},
+        },
+    }
+    chart = build_chart(spec, ends, chart_id="c1")
+    assert chart.valid, chart.errors
+    assert enc(chart.spec, "x")["axis"] == {"format": "%b %Y", "tickCount": "month"}
+    daily = query([("d", "date"), ("n", "int4")], [["2026-01-05", 1], ["2026-01-06", 2]])
+    daily_chart = build_chart(spec, daily, chart_id="c1")
+    assert enc(daily_chart.spec, "x")["axis"] == {"format": "%b %d, %Y"}
+
+
 def test_small_numbers_keep_the_default_axis() -> None:
     small = query([("k", "text"), ("n", "int4")], [["a", 3], ["b", 12]])
     spec = {

@@ -42,6 +42,7 @@ function themeConfig(): Record<string, unknown> {
       category: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => cssVar(`--series-${i}`)),
       ramp: [cssVar("--series-ramp-lo"), cssVar("--series-ramp-hi")],
     },
+    mark: { color: cssVar("--series-1") },
     line: { strokeWidth: 2, point: false },
     point: { filled: true, size: 48 },
     bar: { cornerRadiusEnd: 2 },

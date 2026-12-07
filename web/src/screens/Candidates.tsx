@@ -32,7 +32,9 @@ export function CandidatesPanel({
             <div className="row wrap">
               <strong>#{c.candidate_id}</strong>
               <span className="muted">
-                {ROLE_LABEL[c.role] ?? c.role} · {formatTime(c.created_at)} · {c.status}
+                {[ROLE_LABEL[c.role] ?? c.role, formatTime(c.created_at), c.status]
+                  .filter(Boolean)
+                  .join(" · ")}
               </span>
             </div>
             <div className="row">

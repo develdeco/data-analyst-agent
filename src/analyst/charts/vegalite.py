@@ -13,6 +13,7 @@ the HTML export uses the sizes in `reports/charts.py`).
 
 from __future__ import annotations
 
+import calendar
 import copy
 import datetime as dt
 import json
@@ -135,11 +136,29 @@ def _number_format(values: list[Any]) -> str | None:
     return "~s" if nums and max(nums) >= 10_000 else None
 
 
+def _month_boundary(d: dt.datetime) -> bool:
+    """First or last day of a month: the dates of a monthly series."""
+    return d.day == 1 or d.day == calendar.monthrange(d.year, d.month)[1]
+
+
+def _dates(values: list[Any]) -> list[dt.datetime]:
+    return [d for d in (_parse_date(v) for v in values) if d is not None]
+
+
+def _is_monthly(values: list[Any]) -> bool:
+    dates = _dates(values)
+    return (
+        len(dates) > 1
+        and all(not (d.hour or d.minute or d.second) for d in dates)
+        and all(_month_boundary(d) for d in dates)
+    )
+
+
 def _date_format(values: list[Any]) -> str:
-    dates = [d for d in (_parse_date(v) for v in values) if d is not None]
+    dates = _dates(values)
     if any(d.hour or d.minute or d.second for d in dates):
         return "%b %d %H:%M"
-    if dates and all(d.day == 1 for d in dates):
+    if _is_monthly(values):
         return "%b %Y"
     return "%b %d, %Y"
 
@@ -182,6 +201,8 @@ def _apply_to_encoding(enc: dict[str, Any], query: QueryRecord) -> None:
                     axis["format"] = fmt
             elif kind == "temporal" and "format" not in axis and "timeUnit" not in d:
                 axis["format"] = _date_format(values)
+                if _is_monthly(values):
+                    axis.setdefault("tickCount", "month")  # one tick per month, not per week
             elif kind in ("nominal", "ordinal") and channel == "x" and "labelAngle" not in axis:
                 labels = {str(v) for v in values}
                 longest = max((len(x) for x in labels), default=0)
@@ -218,6 +239,9 @@ def apply_defaults(spec: dict[str, Any], query: QueryRecord) -> dict[str, Any]:
         if isinstance(axis, dict):
             axis.setdefault("labelOverlap", True)
             axis.setdefault("labelLimit", 180)
+        bar = config.setdefault("bar", {})
+        if isinstance(bar, dict):
+            bar.setdefault("continuousBandSize", 20)  # bars over a date axis are not slivers
         legend = config.setdefault("legend", {})
         if isinstance(legend, dict):
             legend.setdefault("labelLimit", 200)

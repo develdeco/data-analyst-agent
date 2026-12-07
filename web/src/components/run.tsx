@@ -96,7 +96,7 @@ export function Timeline({ view }: { view: RunView }) {
     return (
       <div className="timeline-wrap">
         <div className="timeline-head">
-          <Spinner label="Working" />
+          <Spinner label={view.statusText || "Working"} />
         </div>
         {list}
       </div>

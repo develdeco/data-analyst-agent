@@ -41,6 +41,7 @@ export interface RunView {
   threadId: string | null;
   status: ViewStatus;
   stage: string;
+  statusText: string;
   steps: Step[];
   queries: QueryRecord[];
   charts: ChartArtifact[];
@@ -60,6 +61,7 @@ export function emptyView(question: string, kind: RunKind): RunView {
     threadId: null,
     status: "running",
     stage: "",
+    statusText: "",
     steps: [],
     queries: [],
     charts: [],
@@ -103,12 +105,17 @@ export function applyEvent(v: RunView, e: RunEvent): RunView {
   switch (e.type) {
     case "run_started":
       return { ...v, runId: e.run_id, threadId: e.thread_id };
-    case "status":
+    case "status": {
+      const text = e.message || e.stage;
+      // "thinking" repeats before every model call: it names the live state, not a step
+      if (e.stage === "thinking") return { ...v, statusText: text };
       return {
         ...v,
         stage: e.stage,
-        steps: [...v.steps, { id: nextId(), kind: "status", stage: e.stage, text: e.message }],
+        statusText: text,
+        steps: [...v.steps, { id: nextId(), kind: "status", stage: e.stage, text }],
       };
+    }
     case "narration":
       return { ...v, steps: [...v.steps, { id: nextId(), kind: "narration", text: e.text }] };
     case "tool_call":
@@ -181,6 +188,7 @@ export function viewFromSummary(run: RunSummary): RunView {
     threadId: run.thread_id,
     status: run.status,
     stage: "",
+    statusText: "",
     steps: [],
     queries: run.queries,
     charts: run.charts,

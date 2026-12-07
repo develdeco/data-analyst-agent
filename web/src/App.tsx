@@ -21,6 +21,12 @@ function tabFromHash(): Tab {
   return (m?.[1] as Tab | undefined) ?? "ask";
 }
 
+/** "Finance analyst: sees every region" -> "Sees every region" (the role is named beside it). */
+function describeRole(description: string): string {
+  const text = description.replace(/^[^:]*:\s*/, "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 function useTab(): [Tab, (t: Tab) => void] {
   const [tab, setTab] = useState<Tab>(tabFromHash);
   useEffect(() => {
@@ -152,7 +158,7 @@ function Shell({
       </header>
       <div className="role-banner" role="status">
         Viewing data as <strong>{ROLE_LABEL[state.role] ?? state.role}</strong>.{" "}
-        <span>{state.roles[state.role]}</span>
+        <span>{describeRole(state.roles[state.role] ?? "")}</span>
       </div>
       {switchError && <ErrorBanner>{switchError}</ErrorBanner>}
       {/* Keyed by role: switching roles starts fresh threads and drops every cached result. */}

@@ -4,7 +4,7 @@ import type { EvalCandidate, RunKind, RunSummary, SemanticLayer } from "../api/t
 import { Empty, ErrorBanner, Spinner, SqlBlock, StatusBadge } from "../components/basics";
 import { Chart } from "../components/Chart";
 import { ResultTable } from "../components/ResultTable";
-import { AnswerBody, Feedback } from "../components/run";
+import { AnswerBody, Feedback, chartsFor } from "../components/run";
 import {
   STATUS_LABEL,
   formatCost,
@@ -256,6 +256,8 @@ function RunDetail({
     );
   }
   const view = viewFromSummary(run);
+  const shown = new Set(chartsFor(view).map((c) => c.chart_id));
+  const extraCharts = run.charts.filter((c) => !shown.has(c.chart_id));
   return (
     <section className="run-detail">
       <div className="row between">
@@ -269,8 +271,9 @@ function RunDetail({
         <div className="row wrap">
           <StatusBadge status={run.status} />
           <span className="muted">
-            {run.kind === "ask" ? "Question" : "Report"} · {ROLE_LABEL[run.role] ?? run.role} ·{" "}
-            {formatTime(run.created_at)}
+            {[run.kind === "ask" ? "Question" : "Report", ROLE_LABEL[run.role] ?? run.role, formatTime(run.created_at)]
+              .filter(Boolean)
+              .join(" · ")}
           </span>
           {run.trace_url && (
             <a href={run.trace_url} target="_blank" rel="noopener noreferrer">
@@ -329,8 +332,8 @@ function RunDetail({
         </article>
       ))}
 
-      {run.charts.length > 0 && <h3>Charts ({run.charts.length})</h3>}
-      {run.charts.map((c) => (
+      {extraCharts.length > 0 && <h3>Other charts ({extraCharts.length})</h3>}
+      {extraCharts.map((c) => (
         <Chart key={c.chart_id} chart={c} />
       ))}
 

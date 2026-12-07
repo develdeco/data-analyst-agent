@@ -28,8 +28,14 @@ const STAGES = [
 
 function stageIndex(v: RunView): number {
   if (v.report || v.status !== "running") return STAGES.length;
-  const i = STAGES.findIndex((s) => s.id === v.stage);
-  return i < 0 ? 0 : i;
+  // sections run in parallel, so progress is the furthest phase any status has reached
+  let at = 0;
+  for (const s of v.steps) {
+    if (s.kind !== "status") continue;
+    const i = STAGES.findIndex((x) => x.id === s.stage);
+    if (i > at) at = i;
+  }
+  return at;
 }
 
 function plannedSections(v: RunView): number | null {
@@ -276,7 +282,7 @@ function LiveReport({ view }: { view: RunView }) {
       <header className="report-head">
         <div>
           <h2>{view.report?.title ?? "Report in progress"}</h2>
-          <p className="muted small">{view.question}</p>
+          {view.question !== view.report?.title && <p className="muted small">{view.question}</p>}
         </div>
         {view.report && <ExportButtons reportId={view.report.id} />}
         {!view.report && view.status !== "running" && <StatusBadge status={view.status} />}
