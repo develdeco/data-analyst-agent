@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -22,6 +24,8 @@ from analyst.tracing import NoopTracer, create_tracer
 from analyst.tracing.langfuse_tracer import LangfuseTracer
 from tests.fakes import FakeWarehouse
 from tests.unit.test_agent_graph import data_q
+
+MODEL = Settings(_env_file=None).agent_model  # type: ignore[call-arg]
 
 
 @pytest.fixture
@@ -77,7 +81,7 @@ def test_run_with_nested_spans_sets_trace_attributes(
     tracer: LangfuseTracer, exporter: InMemorySpanExporter
 ) -> None:
     usage = LLMUsage(
-        model="claude-opus-5-5",
+        model=MODEL,
         purpose="analyst",
         input_tokens=100,
         output_tokens=20,
@@ -95,9 +99,9 @@ def test_run_with_nested_spans_sets_trace_attributes(
         with tracer.span(
             "gen",
             kind="generation",
-            input={"model": "claude-opus-5-5", "step": 1, "messages": [{"role": "user"}]},
+            input={"model": MODEL, "step": 1, "messages": [{"role": "user"}]},
         ) as gen:
-            gen.update(output="x", usage=usage, model="claude-opus-5-5")
+            gen.update(output="x", usage=usage, model=MODEL)
         with tracer.span("tool.run_sql", kind="tool", input={"sql": "select 1"}) as tool:
             tool.update(output="ok")
 
@@ -123,7 +127,7 @@ def test_run_with_nested_spans_sets_trace_attributes(
         "cache_creation_input_tokens": 3,
     }
     assert json.loads(ga["langfuse.observation.cost_details"]) == {"total": 0.0123}
-    assert ga["langfuse.observation.model.name"] == "claude-opus-5-5"
+    assert ga["langfuse.observation.model.name"] == MODEL
     assert ga["session.id"] == "thread-1"  # propagated to children
 
     tool_span = by_name["tool.run_sql"]
@@ -195,6 +199,38 @@ def test_flush_does_not_wait_for_a_slow_exporter() -> None:
     assert time.perf_counter() - start < 0.5
 
 
+def test_trace_user_is_the_user_name_when_given(
+    tracer: LangfuseTracer, exporter: InMemorySpanExporter
+) -> None:
+    with tracer.run(
+        run_id="r", thread_id="t", role="finance", kind="ask", question="q", user_name="Dana"
+    ):
+        pass
+    root = spans(tracer, exporter)["ask"]
+    assert attrs(root)["user.id"] == "Dana"
+    assert "finance" in attrs(root)["langfuse.trace.tags"]
+
+
+def test_resource_has_a_service_name(
+    tracer: LangfuseTracer, exporter: InMemorySpanExporter
+) -> None:
+    with tracer.run(run_id="r", thread_id="t", role="finance", kind="ask", question="q"):
+        pass
+    root = spans(tracer, exporter)["ask"]
+    assert root.resource.attributes["service.name"] == "data-analyst-agent"
+
+
+def test_shutdown_is_bounded_when_the_flush_hangs() -> None:
+    class Hanging:
+        def shutdown(self) -> None:
+            time.sleep(30)
+
+    t = LangfuseTracer(Hanging())
+    start = time.perf_counter()
+    t.shutdown(timeout=0.2)
+    assert time.perf_counter() - start < 2.0
+
+
 def test_unreachable_langfuse_does_not_slow_or_fail_the_app() -> None:
     # the real OTLP exporter, pointed at a port nothing listens on
     t = LangfuseTracer.create(
@@ -209,7 +245,7 @@ def test_unreachable_langfuse_does_not_slow_or_fail_the_app() -> None:
             s.update(output="ok")
         t.flush()
     assert time.perf_counter() - start < 2.0
-    t.shutdown()
+    t.shutdown(timeout=0.5)
 
 
 def test_trace_url_without_project_id_uses_redirect_route() -> None:
@@ -236,6 +272,49 @@ def test_create_tracer_respects_tracing_enabled_false(monkeypatch: pytest.Monkey
     assert isinstance(create_tracer(s), NoopTracer)
 
 
+def _write_env(tmp_path: Path, *lines: str) -> Path:
+    path = tmp_path / "tracing.env"
+    path.write_text(os.linesep.join(lines) + os.linesep, encoding="utf-8")
+    return path
+
+
+def test_tracing_switch_in_env_file_disables_tracing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("LANGFUSE_TRACING_ENABLED", raising=False)
+    env = _write_env(tmp_path, "LANGFUSE_TRACING_ENABLED=false")
+    s = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        langfuse_public_key="pk-lf-x",
+        langfuse_secret_key="sk-lf-x",
+    )
+    assert isinstance(create_tracer(s, env_file=env), NoopTracer)
+
+
+def test_public_url_and_project_id_in_env_file_reach_trace_links(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("LANGFUSE_TRACING_ENABLED", "LANGFUSE_PUBLIC_URL", "LANGFUSE_PROJECT_ID"):
+        monkeypatch.delenv(name, raising=False)
+    env = _write_env(
+        tmp_path,
+        "LANGFUSE_PUBLIC_URL=http://browser.example:3000",
+        "LANGFUSE_PROJECT_ID=daa-demo",
+    )
+    s = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        langfuse_public_key=f"pk-lf-{uuid.uuid4().hex[:8]}",
+        langfuse_secret_key="sk-lf-x",
+        langfuse_base_url="http://127.0.0.1:1",
+    )
+    t = create_tracer(s, env_file=env)
+    try:
+        assert isinstance(t, LangfuseTracer)
+        assert t.trace_url("abc") == "http://browser.example:3000/project/daa-demo/traces/abc"
+    finally:
+        t.shutdown(timeout=0.5)  # type: ignore[attr-defined]
+
+
 def test_create_tracer_builds_langfuse_tracer_with_keys() -> None:
     s = Settings(
         _env_file=None,  # type: ignore[call-arg]
@@ -247,7 +326,7 @@ def test_create_tracer_builds_langfuse_tracer_with_keys() -> None:
     try:
         assert isinstance(t, LangfuseTracer)
     finally:
-        t.shutdown()  # type: ignore[attr-defined]
+        t.shutdown(timeout=0.5)  # type: ignore[attr-defined]
 
 
 async def test_ask_service_produces_a_complete_trace_tree(
@@ -274,12 +353,12 @@ async def test_ask_service_produces_a_complete_trace_tree(
                     )
                 ],
                 stop_reason="tool_use",
-                model="claude-opus-5-5",
+                model=MODEL,
             ),
             fake_message(
                 [tool_use("submit_answer", submit)],
                 stop_reason="tool_use",
-                model="claude-opus-5-5",
+                model=MODEL,
             ),
         ],
     )
@@ -312,7 +391,7 @@ async def test_ask_service_produces_a_complete_trace_tree(
     cls = attrs(by_name["classify"])
     assert cls["langfuse.observation.type"] == "generation"
     assert "langfuse.observation.usage_details" in cls
-    assert attrs(by_name["analyst_step"])["langfuse.observation.model.name"] == "claude-opus-5-5"
+    assert attrs(by_name["analyst_step"])["langfuse.observation.model.name"] == MODEL
 
 
 async def test_report_service_produces_one_connected_trace(

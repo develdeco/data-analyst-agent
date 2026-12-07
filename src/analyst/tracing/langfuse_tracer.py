@@ -9,8 +9,10 @@ Rules this module keeps:
 
 from __future__ import annotations
 
+import atexit
 import contextvars
 import logging
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -23,6 +25,8 @@ log = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://cloud.langfuse.com"
 EXPORT_TIMEOUT_S = 5
+SHUTDOWN_TIMEOUT_S = 2.0
+SERVICE_NAME = "data-analyst-agent"
 _MAX_TEXT = 20_000
 
 _in_run: contextvars.ContextVar[bool] = contextvars.ContextVar(
@@ -168,6 +172,7 @@ class LangfuseTracer:
         self._base_url = (public_url or base_url or DEFAULT_BASE_URL).rstrip("/")
         self._project_id = project_id
         self._flush_busy = threading.Lock()
+        self._closed = False
 
     @classmethod
     def create(
@@ -182,6 +187,8 @@ class LangfuseTracer:
     ) -> LangfuseTracer:
         from langfuse import Langfuse
 
+        # the SDK builds its OTel resource from this; without it traces say "unknown_service"
+        os.environ.setdefault("OTEL_SERVICE_NAME", SERVICE_NAME)
         client = Langfuse(
             public_key=public_key,
             secret_key=secret_key,
@@ -189,7 +196,14 @@ class LangfuseTracer:
             timeout=EXPORT_TIMEOUT_S,
             **client_kwargs,
         )
-        return cls(client, base_url=base_url, public_url=public_url, project_id=project_id)
+        tracer = cls(client, base_url=base_url, public_url=public_url, project_id=project_id)
+        # The SDK's own exit hook flushes with no time bound (up to ~12 s when Langfuse is
+        # down). Replace it with a bounded one.
+        sdk_hook = getattr(getattr(client, "_resources", None), "shutdown", None)
+        if sdk_hook is not None:
+            atexit.unregister(sdk_hook)
+        atexit.register(tracer.shutdown)
+        return tracer
 
     def trace_url(self, trace_id: str) -> str:
         """No network: with a project id the direct link, else Langfuse's redirect route."""
@@ -199,7 +213,14 @@ class LangfuseTracer:
 
     @contextmanager
     def run(
-        self, *, run_id: str, thread_id: str, role: str, kind: str, question: str
+        self,
+        *,
+        run_id: str,
+        thread_id: str,
+        role: str,
+        kind: str,
+        question: str,
+        user_name: str | None = None,
     ) -> Iterator[TraceHandle]:
         stack = ExitStack()
         handle: Any = _NoopRun()
@@ -215,7 +236,7 @@ class LangfuseTracer:
             stack.enter_context(
                 propagate_attributes(
                     session_id=_ascii(thread_id),
-                    user_id=_ascii(role),
+                    user_id=_ascii(user_name or role),
                     tags=[_ascii(role), _ascii(kind)],
                     trace_name=_ascii(kind),
                     metadata={"run_id": _ascii(run_id)},
@@ -303,12 +324,28 @@ class LangfuseTracer:
         except Exception:
             log.debug("tracing: flush failed", exc_info=True)
 
-    def shutdown(self) -> None:
-        """Flush and stop the exporter threads (also registered by the SDK at exit)."""
-        try:
-            self._lf.shutdown()
-        except Exception:
-            log.debug("tracing: shutdown failed", exc_info=True)
+    def shutdown(self, timeout: float = SHUTDOWN_TIMEOUT_S) -> None:
+        """Flush and stop the exporter, waiting at most `timeout` seconds (also runs at exit).
+
+        The SDK flush has no bound of its own; an unreachable Langfuse would hold the process
+        for 10 s or more, so the work runs in a daemon thread that is abandoned on timeout.
+        """
+        if self._closed:
+            return
+        self._closed = True
+        atexit.unregister(self.shutdown)
+
+        def work() -> None:
+            try:
+                self._lf.shutdown()
+            except Exception:
+                log.debug("tracing: shutdown failed", exc_info=True)
+
+        worker = threading.Thread(target=work, name="langfuse-shutdown", daemon=True)
+        worker.start()
+        worker.join(timeout)
+        if worker.is_alive():
+            log.warning("tracing: Langfuse did not flush within %.0f s, dropping the rest", timeout)
 
 
 __all__ = ["LangfuseTracer", "usage_details"]

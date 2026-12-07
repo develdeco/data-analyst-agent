@@ -10,7 +10,7 @@ keys are set, and it never makes a run fail or wait.
 |---|---|
 | Trace name, root observation | `ask` or `report` (type agent) |
 | Session | the thread id (a conversation's questions share a session) |
-| User | the role (`finance`, `regional_emea`) |
+| User | the user name when the caller passes `user_name` to `Tracer.run`, else the role (`finance`, `regional_emea`) |
 | Tags | role and kind |
 | Metadata | `run_id` |
 | Input | the question, or the report brief |
@@ -36,8 +36,13 @@ or Langfuse's `/trace/<id>` redirect when no project id is set.
 
 Behavior with Langfuse down or slow: spans are exported by the SDK's background batch
 processor (5 s request timeout), `Tracer.flush()` only starts a background flush, and every
-Langfuse call in the tracer is guarded, so the app neither fails nor waits. Exports that cannot
-be delivered are dropped and logged by the SDK. The SDK flushes again at process exit.
+Langfuse call in the tracer is guarded, so a request neither fails nor waits. Exports that cannot
+be delivered are dropped and logged by the SDK. At process exit the tracer flushes once, waiting at
+most 2 s (the SDK's own unbounded exit hook is replaced), so a down Langfuse delays exit by 2 s at most.
+Traces carry the OpenTelemetry service name `data-analyst-agent` unless `OTEL_SERVICE_NAME` is set.
+
+`LANGFUSE_TRACING_ENABLED`, `LANGFUSE_PUBLIC_URL` and `LANGFUSE_PROJECT_ID` are read from the
+environment and from the same env files as the other settings (`.env`, `ENV_FILE`).
 
 ## Local Langfuse with no account
 
@@ -95,6 +100,8 @@ exporter and an unreachable Langfuse.
 ## Known gaps
 
 - The service never hands the final answer to the trace, so the root observation has no output.
-  The tracer's run handle has `update(output=...)` ready; see ADR 0070 and the report's contract changes.
+  `TraceHandle.update(output=...)` exists; `AnalystService` must call it (contract change).
+- `AnalystService` does not yet pass `user_name` to `Tracer.run`, so the trace user is still the role.
+  The parameter is in place (contract change in the service).
 - LangGraph node boundaries are not spans of their own: the existing call sites open spans for
   the model calls, tools and report phases, which is where the time goes.
