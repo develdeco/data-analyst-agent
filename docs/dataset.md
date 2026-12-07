@@ -160,7 +160,7 @@ price table together.
 - EMEA tickets (by region of the account): 70, 61 and 12 category `outage` tickets opened on
   06-10, 06-11, 06-12 (New York dates) against 35 outage tickets in the rest of the
   data combined. Total EMEA tickets per day: 77, 68, 23 against roughly 10 on a normal weekday.
-  Outage tickets in other regions in the same days: 2, 3, 1 (baseline noise). First-response
+  Outage tickets of NA, APAC and LATAM accounts in the same days: 0. The 2, 3, 1 outage tickets on those days belong to Unknown-region accounts (trap 2, true region EMEA) and are outage-driven, not noise. First-response
   times for outage tickets are 3x slower and CSAT is lower.
 - Caveat: accounts with NULL region (trap 2) are included in the outage by construction when
   their true region is EMEA, so "Unknown" usage dips too (ratio 0.83).
@@ -240,7 +240,23 @@ Subjects are never modified. The EMEA regional role (`app_regional_emea`) sees t
 - `accounts.created_at` falls on the first subscription's start date (UTC); reactivated
   accounts keep it.
 - Nothing is timestamped after 2026-12-01 00:00 New York (05:00 UTC): payments scheduled
-  later are absent and the invoice stays open.
+  later are absent and the invoice stays open, and raw-event `ingested_at` is clamped to that
+  instant (events of the last New York evening land in `batch-20261201`).
+
+## Known realism limits
+
+Left as is because fixing them would redraw random streams and invalidate every measured
+figure in this file and in `evals/datasets/v1/README.md`:
+
+- Raw usage events pick their user from the users eligible at the start of the raw window, so
+  some events are attributed to users deactivated later or created after the event (about 800
+  and 300 rows at full scale). Account-level metrics are unaffected.
+- A handful of APAC tickets (3 at full scale) are opened, in New York time, on the day before
+  the account's first subscription starts (ticket times are drawn in UTC hours 0-8).
+- Every renewal opportunity has `lead_source = 'inbound'`, so win rate by lead source over all
+  opportunities puts inbound first (0.568 in 2026) while new-business deals alone rank
+  referral first (inbound 0.313). `semantic-020` follows the semantic-layer definition
+  (all opportunity types).
 
 ## Reproduce
 

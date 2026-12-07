@@ -12,7 +12,15 @@ that correct answers are not marked wrong and wrong ones are not marked right.
 - Gold SQL follows the semantic-layer metric templates exactly, uses only `analytics.*` and
   `raw.*`, and computes ratios, deltas and shares in SQL. Ratios stay fractions as in the
   semantic layer; ratio cases set `numeric_abs_tol` 0.0005 and `numeric_rel_tol` 0.02 so a
-  three-digit rounded percentage passes while a wrong period or definition does not.
+  three-digit rounded percentage passes while a wrong period does not. The tolerance is one
+  per case and applies to every numeric column, so a case that also returns a dollar total
+  where a definition error is small (void invoices move billings by 0.1-0.5%) sets a tight
+  `numeric_rel_tol` instead (`ts-014` 0.002, `multi-003` 0.001, `ambiguous-008` 0.0005).
+- `gold_columns` lists exactly the columns the question asks for (dimensions plus asked
+  metrics); helper columns (counts behind a ratio, prior-period values) are never required, and
+  an identifier is required only when the question asks for it. `ordered: true` only where the
+  question asks for a ranking or order. Questions whose answer is a sample ("five users") name
+  a deterministic selection ("five earliest-created").
 - Reports (`category: report`) get no gold query: the spec (`min_sections`, `must_cover`) is the
   grade, and reference figures sit in `notes` for the human or LLM reviewer.
 - Permission cases keep `expected: answer` with gold SQL run as the case's role, so the gold

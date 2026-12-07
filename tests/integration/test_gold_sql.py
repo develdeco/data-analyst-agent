@@ -9,6 +9,8 @@ from collections import Counter
 
 import psycopg
 import pytest
+import sqlglot
+from sqlglot import exp
 
 from analyst.domain import Role
 from analyst.evals.dataset import EvalCase, EvalDataset, load_dataset
@@ -65,6 +67,45 @@ def test_case_shapes_follow_their_expected_outcome() -> None:
             assert not c.gold_sql, c.id
 
 
+def assert_only_agent_visible_tables(case: EvalCase) -> None:
+    """Every table in FROM/JOIN is schema-qualified into analytics or raw (CTEs excepted)."""
+    tree = sqlglot.parse_one(case.gold_sql or "", read="postgres")
+    ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
+    tables = [
+        t
+        for t in tree.find_all(exp.Table)
+        if isinstance(t.this, exp.Identifier) and not (t.name in ctes and not t.db)
+    ]  # table functions such as generate_series are not tables
+    assert tables, case.id
+    for table in tables:
+        assert table.db in ("analytics", "raw"), f"{case.id}: {table.sql()} is not analytics/raw"
+
+
+# Columns a gold query computes only to make a ratio or comparison checkable. A case must not
+# require them (gold_columns) unless its question asks for them: an agent that answers exactly
+# what was asked must not be marked wrong.
+HELPER_COLUMNS = {
+    "cohort_accounts", "starting_accounts", "retained_accounts", "churned_accounts_2025",
+    "won_deals", "payments", "ratio_to_prior_week", "users_created", "signup_mrr_usd",
+    "mrr_2026_06_30_usd", "surveyed_tickets", "invoices",
+}  # fmt: skip
+HELPER_COLUMNS_ASKED = {"agg-001": {"invoices"}}  # "How many invoices ... in each status"
+
+
+def test_ordered_only_where_the_gold_orders() -> None:
+    for c in GOLD_CASES:
+        if c.compare.ordered:
+            assert re.search(r"\border\s+by\b", c.gold_sql or "", re.IGNORECASE), c.id
+
+
+def test_gold_regressions_of_reviewed_cases() -> None:
+    by_id = {c.id: c for c in GOLD_CASES}
+    assert "status = 'paid'" in (by_id["join-011"].gold_sql or "")  # "that were paid"
+    assert "generate_series" in (by_id["ts-015"].gold_sql or "")  # zero days are listed
+    assert "first_filed" in (by_id["join-007"].gold_sql or "")  # churn only after the ticket
+    assert by_id["ts-014"].compare.numeric_rel_tol <= 0.002  # void invoices must not pass
+
+
 @pytest.mark.parametrize("case", GOLD_CASES, ids=lambda c: c.id)
 def test_gold_sql_is_a_read_only_query_on_agent_visible_objects(case: EvalCase) -> None:
     sql = case.gold_sql or ""
@@ -76,6 +117,7 @@ def test_gold_sql_is_a_read_only_query_on_agent_visible_objects(case: EvalCase) 
     assert not re.search(r"\b(core|pg_catalog|information_schema)\.", code), case.id
     assert ";" not in code.strip().rstrip(";"), f"{case.id}: multiple statements"
     assert "\u2014" not in sql
+    assert_only_agent_visible_tables(case)
 
 
 @pytest.mark.integration
@@ -89,3 +131,6 @@ def test_gold_sql_runs_as_its_role(case: EvalCase, pg_urls: PgUrls) -> None:
     assert columns, case.id
     for needed in case.compare.gold_columns or []:
         assert needed in columns, f"{case.id}: gold_columns {needed!r} not in {columns}"
+    required = set(case.compare.gold_columns or columns)
+    helpers = (required & HELPER_COLUMNS) - HELPER_COLUMNS_ASKED.get(case.id, set())
+    assert not helpers, f"{case.id}: helper columns {sorted(helpers)} are required"

@@ -15,7 +15,7 @@ aggregates, at every scale including `tiny`, which has only 60 accounts.
   Growth churn multiplier is 3.0 on the monthly hazard; if fewer than 4 price-reason churns
   occur (tiny), eligible SMB accounts are re-simulated with a forced price churn.
 - The lifecycle random stream has a salt (`SIM_SALT`) chosen once so the realised churn ratio
-  is about 2.7x for SMB Growth and about 1.1x for everything else; this is curation of a
+  is about 2.4x (against Mar-Aug 2025; 3.4x against all other months) for SMB Growth and about 1.1x for everything else; this is curation of a
   synthetic set, not a model fit. Changing the salt or any rate requires re-measuring
   `docs/dataset.md`.
 - Re-ingest duplicates are whole days of the feed loaded a second time; days are added until
