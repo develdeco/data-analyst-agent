@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from analyst.seed._common import CUTOFF_UTC
 from analyst.seed._text import INJECTIONS
 from analyst.seed.generator import (
     DATA_END,
@@ -302,7 +303,7 @@ def test_new_logos_grow_with_q4_bulge_for_larger_segments(small: Dataset) -> Non
 
 # Golden digest of the tiny dataset (seed 7). If this fails on one OS only, generation is not
 # platform independent. If it fails after an intentional generator change, update it.
-GOLDEN_TINY_DIGEST = "21ff0a744380346ccc8e73ae30dc76458478d26a7bd65f121366f54153318537"
+GOLDEN_TINY_DIGEST = "27f694097903672e8f29e5d1ceb6f24b781cbb112ecc87de90a0813941ffbdd9"
 
 
 def test_tiny_digest_is_stable_across_platforms(tiny: Dataset) -> None:
@@ -463,6 +464,7 @@ def test_raw_events_have_reingest_duplicates(ds: Dataset) -> None:
             assert a[col] == e[col]
         assert a["ingest_batch"] != e["ingest_batch"]
         assert a["ingested_at"] != e["ingested_at"]
+    assert all(e["occurred_at"] <= e["ingested_at"] <= CUTOFF_UTC for e in ev)
     days = {ny_date(e["occurred_at"]) for e in ev}
     assert min(days) >= dt.date(2026, 9, 2)
     assert max(days) <= DATA_END

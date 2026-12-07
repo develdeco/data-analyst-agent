@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from analyst.seed._common import (
+    CUTOFF_UTC,
     DATA_END,
     DATA_START,
     OUTAGE_DAYS,
@@ -169,8 +170,9 @@ def finalize_raw_events(events: list[tuple], seed: int) -> list[tuple]:
     jitter = rng.integers(0, 900, size=len(events)).tolist()
     for n, (occ, aid, uid, etype) in enumerate(events):
         batch_day = occ.date() + dt.timedelta(days=1)
-        rows.append((f"ev_{n + 1:08d}", aid, uid, etype, occ, ts(batch_day, 3 * 3600 + jitter[n]),
-                     f"batch-{batch_day:%Y%m%d}"))  # fmt: skip
+        loaded = min(ts(batch_day, 3 * 3600 + jitter[n]), CUTOFF_UTC)  # nothing loads after "now"
+        rows.append((f"ev_{n + 1:08d}", aid, uid, etype, occ, loaded,
+                     f"batch-{loaded:%Y%m%d}"))  # fmt: skip
         by_day.setdefault(ny_date(occ), []).append(n)
     total = len(rows)
     dup_rows: list[tuple] = []
