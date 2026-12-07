@@ -11,14 +11,14 @@ from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import anyio
-from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response
+from fastapi import APIRouter, Cookie, Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.responses import EventSourceResponse, FileResponse, PlainTextResponse
 from fastapi.sse import ServerSentEvent
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from analyst.agent.service import ThreadRoleMismatchError
 from analyst.appstate.store import AppStore, EvalCandidate, ReportRecord, ThreadInfo
@@ -53,6 +53,14 @@ class AskIn(BaseModel):
 class ReportIn(BaseModel):
     brief: str = Field(min_length=1, max_length=4000)
 
+    @field_validator("brief")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("brief must not be blank")
+        return v
+
 
 class ReportListItem(BaseModel):
     """A stored report without its documents (those are large; fetch one report for them)."""
@@ -85,13 +93,24 @@ def _container(request: Request) -> Container:
     return request.app.state.container
 
 
-def _role(demo_role: Annotated[str | None, Cookie()] = None) -> Role:
+def _role(
+    demo_role: Annotated[str | None, Cookie()] = None,
+    x_expected_role: Annotated[str | None, Header()] = None,
+) -> Role:
+    """The session role. The cookie is shared by every tab, so a client that shows a role
+    sends it as `X-Expected-Role`; a mismatch is a 409 instead of data under another role."""
     if not demo_role:
         raise HTTPException(status_code=401, detail="log in with a demo role first")
     try:
-        return Role(demo_role)
+        role = Role(demo_role)
     except ValueError as exc:
         raise HTTPException(status_code=401, detail="unknown role") from exc
+    if x_expected_role and x_expected_role != role.value:
+        raise HTTPException(
+            status_code=409,
+            detail=f"the session role is now {role.value}: reload to continue as that role",
+        )
+    return role
 
 
 ContainerDep = Annotated[Container, Depends(_container)]
@@ -112,7 +131,7 @@ async def get_session(
 ) -> SessionOut:
     role = Role(demo_role) if demo_role in {r.value for r in Role} else None
     return SessionOut(
-        user_name=demo_user,
+        user_name=unquote(demo_user) if demo_user else None,
         role=role,
         roles={r.value: d for r, d in ROLE_DESCRIPTIONS.items()},
     )
@@ -120,7 +139,8 @@ async def get_session(
 
 @router.post("/session")
 async def set_session(body: SessionIn, response: Response) -> SessionOut:
-    response.set_cookie("demo_user", body.user_name, httponly=True, samesite="lax")
+    # cookie headers are latin-1: percent-encode so any name (Lukasz, a CJK name) works
+    response.set_cookie("demo_user", quote(body.user_name), httponly=True, samesite="lax")
     response.set_cookie("demo_role", body.role.value, httponly=True, samesite="lax")
     return SessionOut(
         user_name=body.user_name,
@@ -180,7 +200,7 @@ async def ask(
         question=body.question,
         role=role,
         thread_id=body.thread_id,
-        user_name=demo_user or "demo",
+        user_name=unquote(demo_user) if demo_user else "demo",
     )
     try:
         async for item in _relay(events, c.store):
@@ -196,7 +216,7 @@ async def create_report(
     role: RoleDep,
     demo_user: Annotated[str | None, Cookie()] = None,
 ) -> AsyncIterator[ServerSentEvent]:
-    events = c.service.report(brief=body.brief, role=role, user_name=demo_user or "demo")
+    events = c.service.report(brief=body.brief, role=role, user_name=unquote(demo_user) if demo_user else "demo")
     async for item in _relay(events, c.store):
         yield item
 
@@ -317,6 +337,18 @@ async def export_html(
     )
 
 
+# The app never needs a remote origin. Everything model-written is untrusted, so the page
+# may load only its own scripts, data and data: images (no zero-click fetches of
+# attacker URLs). Vega compiles expressions with Function(), hence 'unsafe-eval'.
+SPA_CSP = (
+    "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; "
+    "frame-src 'self'"
+)
+_SPA_HEADERS = {"Content-Security-Policy": SPA_CSP, "X-Content-Type-Options": "nosniff"}
+
+
 def _mount_spa(app: FastAPI, dist: Path) -> None:
     if not (dist / "index.html").is_file():
         return
@@ -330,8 +362,8 @@ def _mount_spa(app: FastAPI, dist: Path) -> None:
             raise HTTPException(status_code=404)
         candidate = (root / full_path).resolve()
         if full_path and candidate.is_file() and root in candidate.parents:
-            return FileResponse(candidate)
-        return FileResponse(root / "index.html")
+            return FileResponse(candidate, headers=_SPA_HEADERS)
+        return FileResponse(root / "index.html", headers=_SPA_HEADERS)
 
 
 def create_app(container_factory: Callable[[], Container] | None = None) -> FastAPI:
