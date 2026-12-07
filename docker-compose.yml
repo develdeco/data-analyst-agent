@@ -1,6 +1,6 @@
 # `docker compose up` builds the app, starts both databases, seeds the warehouse once,
 # and serves the web app on http://localhost:8000. Only ANTHROPIC_API_KEY (in .env) is
-# needed. `docker compose --profile tracing up` also starts a local Langfuse.
+# needed. A local Langfuse is added with `-f docker-compose.tracing.yml` (docs/tracing.md).
 x-app-env: &app-env
   WAREHOUSE_ADMIN_DSN: postgresql://postgres:postgres@warehouse:5432/warehouse
   WAREHOUSE_FINANCE_DSN: postgresql://app_finance:finance-demo-pw@warehouse:5432/warehouse

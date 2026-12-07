@@ -1,0 +1,157 @@
+# Local Langfuse (self-hosted v3) next to the app. Use it as a second compose file:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.tracing.yml up -d --build
+#
+# Langfuse comes up with a demo organization, project and key pair created from the
+# LANGFUSE_INIT_* variables below, so there is no account to make. Open
+# http://localhost:3000 (demo@example.com / demo-password-1) and ask a question in the app
+# on http://localhost:8000: the trace appears under the "Data Analyst Demo" project.
+# First start takes 2-3 minutes (ClickHouse migrations). See docs/tracing.md.
+#
+# Everything below is for local use only: the keys and passwords are public demo values.
+# A second file is used instead of a compose profile because a profile can add services
+# but cannot add the Langfuse keys to the existing `api` service.
+x-langfuse-env: &langfuse-env
+  NEXTAUTH_URL: http://localhost:${LANGFUSE_PORT:-3000}
+  DATABASE_URL: postgresql://postgres:postgres@langfuse-postgres:5432/postgres
+  SALT: demo-salt-not-a-secret
+  ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+  TELEMETRY_ENABLED: "false"
+  CLICKHOUSE_MIGRATION_URL: clickhouse://langfuse-clickhouse:9000
+  CLICKHOUSE_URL: http://langfuse-clickhouse:8123
+  CLICKHOUSE_USER: clickhouse
+  CLICKHOUSE_PASSWORD: clickhouse
+  CLICKHOUSE_CLUSTER_ENABLED: "false"
+  REDIS_HOST: langfuse-redis
+  REDIS_PORT: "6379"
+  REDIS_AUTH: myredissecret
+  LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+  LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+  LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+  LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+  LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+  LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+  LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: miniosecret
+  LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://langfuse-minio:9000
+  LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+  LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+
+x-langfuse-depends: &langfuse-depends
+  langfuse-postgres: {condition: service_healthy}
+  langfuse-minio: {condition: service_healthy}
+  langfuse-redis: {condition: service_healthy}
+  langfuse-clickhouse: {condition: service_healthy}
+
+services:
+  api:
+    environment:
+      LANGFUSE_PUBLIC_KEY: pk-lf-demo
+      LANGFUSE_SECRET_KEY: sk-lf-demo
+      LANGFUSE_BASE_URL: http://langfuse-web:3000
+      LANGFUSE_PUBLIC_URL: http://localhost:${LANGFUSE_PORT:-3000}
+      LANGFUSE_PROJECT_ID: daa-demo
+
+  langfuse-web:
+    image: docker.io/langfuse/langfuse:3.227.1
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    ports: ["${LANGFUSE_PORT:-3000}:3000"]
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: demo-nextauth-secret-not-a-secret
+      LANGFUSE_INIT_ORG_ID: daa-demo-org
+      LANGFUSE_INIT_ORG_NAME: Data Analyst Demo
+      LANGFUSE_INIT_PROJECT_ID: daa-demo
+      LANGFUSE_INIT_PROJECT_NAME: Data Analyst Demo
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: pk-lf-demo
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: sk-lf-demo
+      LANGFUSE_INIT_USER_EMAIL: demo@example.com
+      LANGFUSE_INIT_USER_NAME: Demo
+      LANGFUSE_INIT_USER_PASSWORD: demo-password-1
+    healthcheck:
+      # Next.js listens on the container hostname, not on 127.0.0.1
+      test: ["CMD-SHELL", "wget -qO- http://$$(hostname):3000/api/public/health || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 20s
+
+  langfuse-worker:
+    image: docker.io/langfuse/langfuse-worker:3.227.1
+    restart: unless-stopped
+    depends_on: *langfuse-depends
+    environment: *langfuse-env
+
+  langfuse-clickhouse:
+    image: docker.io/clickhouse/clickhouse-server:26.3.62.3
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: clickhouse
+    volumes:
+      - langfuse-clickhouse-data:/var/lib/clickhouse
+      - langfuse-clickhouse-logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 1s
+
+  # The Chainguard image only has a floating tag, so it is pinned by digest
+  # (RELEASE.2026-11-23T00-10-37Z).
+  langfuse-minio:
+    image: cgr.dev/chainguard/minio@sha256:37919418497f2f8ac6ef5c18760fcd01d1c8f2d17d36723fae0cb2fae67d8093
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: miniosecret
+    volumes: [langfuse-minio-data:/data]
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+      start_period: 2s
+
+  langfuse-redis:
+    image: docker.io/redis:7.4.12
+    restart: unless-stopped
+    command: --requirepass myredissecret --maxmemory-policy noeviction
+    volumes: [langfuse-redis-data:/data]
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a myredissecret --no-auth-warning ping | grep -q PONG"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  langfuse-postgres:
+    image: docker.io/postgres:17.12
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+      TZ: UTC
+      PGTZ: UTC
+    volumes: [langfuse-postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  langfuse-clickhouse-data:
+  langfuse-clickhouse-logs:
+  langfuse-minio-data:
+  langfuse-redis-data:
+  langfuse-postgres-data:
