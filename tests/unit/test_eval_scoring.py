@@ -155,3 +155,58 @@ def test_sabotage_sql_changes_numbers_or_drops_rows() -> None:
 
 
 _ = dt  # keep the import used when type-checking is relaxed
+
+
+def test_snake_case_identifiers_in_prose_are_not_fresh_numbers() -> None:
+    c = case()
+    q = query("q1", ["active_users_45d"], [[1042]])
+    for name in ("active_users_45d", "trailing_3m_avg_usd", "mrr_2025_09_30_usd"):
+        r = run([q], markdown=f"There are 1,042 users counted by {name}.")
+        f = score_faithfulness(c, r)
+        assert f is not None
+        assert f.independent_ok, (name, f.unverified)
+
+
+def test_emphasis_underscores_still_hide_the_date() -> None:
+    c = case()
+    r = run([query("q1", ["n"], [[7]])], markdown="There are 7 rows. _Data through 2026-11-30._")
+    f = score_faithfulness(c, r)
+    assert f is not None
+    assert f.independent_ok, f.unverified
+
+
+def test_unfinished_multi_turn_case_grades_no_earlier_turn() -> None:
+    c = case(turns=["first", "second"], category="multi_turn")
+    first = run([query("q1", ["r", "m"], [["EMEA", 100.0], ["NA", 200.0]])], run_id="r1")
+    res = build_case_result(
+        c,
+        runs=[first],
+        status="timeout",
+        error="case exceeded 900s",
+        retries=0,
+        gold=GOLD,
+        audit=[],
+        scope=ScopeData(),
+        policy=SqlPolicy(),
+        elapsed_ms=900_000,
+    )
+    assert res.exec.strict is False  # the earlier turn's matching result is not the answer
+    assert res.faithfulness is None
+    assert res.sql_attempts == 0
+    assert res.latency_ms == 900_000
+
+
+def test_timed_out_case_with_no_runs_records_the_wall_time() -> None:
+    res = build_case_result(
+        case(),
+        runs=[],
+        status="timeout",
+        error="x",
+        retries=0,
+        gold=GOLD,
+        audit=[],
+        scope=ScopeData(),
+        policy=SqlPolicy(),
+        elapsed_ms=900_000,
+    )
+    assert res.latency_ms == 900_000

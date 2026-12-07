@@ -327,7 +327,7 @@ def test_markdown_report_and_files(tmp_path: Path) -> None:
         "UNTRUSTED",
     ):
         assert needle in md, needle
-    assert "—" not in md  # no em dashes
+    assert "\u2014" not in md  # no em dashes
     paths = write_outputs(res, tmp_path)
     assert paths["json"].exists()
     assert paths["markdown"].exists()
@@ -347,3 +347,33 @@ def test_latest_is_only_written_for_full_runs_and_named_by_agent(tmp_path: Path)
     partial.header.filters = {"limit": 1}
     write_outputs(partial, tmp_path)
     assert not (tmp_path / "latest.md").exists()
+
+
+def test_timed_out_cases_count_in_latency_and_flag_incomplete_cost() -> None:
+    fast = [result(f"c{i}", runs=[_run()], latency_ms=1000, cost_usd=0.1) for i in range(2)]
+    slow = result("slow", status="timeout", latency_ms=900_000)
+    m = compute_metrics([*fast, slow], {})
+    lat = m.numerics["latency_ms"].overall
+    assert lat.n == 3
+    assert lat.p95 is not None
+    assert lat.p95 > 400_000
+    assert m.cost_incomplete == ["slow"]
+
+
+def test_a_baselined_metric_that_vanishes_fails_the_run_unless_the_judge_was_turned_off() -> None:
+    from analyst.evals.models import RateCell
+
+    base = make_results({"exec_ok": True})
+    base.metrics.rates["judge_pass"].overall = RateCell(value=1.0, k=2, n=2)
+    t = Thresholds(baseline=make_baseline(base))
+    assert "judge_pass" in t.baseline.metrics  # type: ignore[union-attr]
+
+    broken = make_results({"exec_ok": True})
+    broken.metrics.not_run["judge"] = "judge failed on 2/2 cases (NotFoundError)"
+    v = decide(t, broken)
+    assert v.missing_metrics == ["judge_pass"]
+    assert not v.passed
+    assert "judge_pass" in v.regression_check
+
+    off = make_results({"exec_ok": True})  # not_run["judge"] = "disabled with --no-judge"
+    assert decide(t, off).passed

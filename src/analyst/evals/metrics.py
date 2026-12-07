@@ -129,7 +129,11 @@ NUMERICS: dict[str, tuple[str, Callable[[CaseResult], float | None]]] = {
         lambda c: float(c.failed_sql_attempts) if c.runs else None,
     ),
     "cost_usd": ("Agent cost per case (USD)", lambda c: c.cost_usd if c.runs else None),
-    "latency_ms": ("Latency per case (ms)", lambda c: c.latency_ms if c.runs else None),
+    "latency_ms": (
+        "Latency per case (ms)",
+        # a timed-out or crashed case counts with the wall time it spent, never as absent
+        lambda c: c.latency_ms if (c.runs or c.latency_ms) else None,
+    ),
     "judge_cost_usd": (
         "Judge cost per case (USD)",
         lambda c: c.judge_cost_usd if c.judge is not None else None,
@@ -227,6 +231,7 @@ def compute_metrics(cases: Sequence[CaseResult], not_run: dict[str, str]) -> Met
             by_category={k: num_cell(v, ngetter) for k, v in by_cat.items()},
             by_difficulty={k: num_cell(v, ngetter) for k, v in by_diff.items()},
         )
+    report.cost_incomplete = [c.case_id for c in cases if c.status in ("timeout", "error")]
     for c in cases:
         row = report.confusion.setdefault(c.expected, {s: 0 for s in STATUSES})
         row[c.status] = row.get(c.status, 0) + 1

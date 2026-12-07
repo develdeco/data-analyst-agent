@@ -139,3 +139,39 @@ async def test_judge_check_below_the_thresholds_exits_non_zero(
     monkeypatch.setattr(cli, "load_thresholds", lambda: Thresholds())
     assert await cli.cmd_judge_check(None) != 0  # type: ignore[arg-type]
     assert "UNTRUSTED" in capsys.readouterr().out
+
+
+def test_an_unreachable_database_is_a_setup_error_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import psycopg
+
+    async def boom(args: Any) -> int:
+        raise psycopg.OperationalError("connection refused")
+
+    monkeypatch.setattr(cli, "cmd_run", boom)
+    assert cli.main(["run", "--agent", "oracle", "--no-judge"]) == 2
+    assert "cannot reach a database" in capsys.readouterr().err
+
+
+def test_the_eval_reports_do_not_make_the_next_run_dirty(tmp_path: Path) -> None:
+    import subprocess
+
+    from analyst.evals import runner
+
+    repo = tmp_path / "repo"
+    (repo / "evals" / "reports").mkdir(parents=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.test"]
+    subprocess.run([*git, "init", "-q"], cwd=repo, check=True)
+    (repo / "a.txt").write_text("x")
+    subprocess.run([*git, "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "init"], cwd=repo, check=True)
+    runner_root = runner.REPO_ROOT
+    try:
+        runner.REPO_ROOT = repo  # type: ignore[misc]
+        (repo / "evals" / "reports" / "latest.md").write_text("report")
+        assert runner.git_info()[1] is False
+        (repo / "a.txt").write_text("changed")
+        assert runner.git_info()[1] is True
+    finally:
+        runner.REPO_ROOT = runner_root  # type: ignore[misc]

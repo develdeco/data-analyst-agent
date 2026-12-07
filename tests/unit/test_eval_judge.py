@@ -172,3 +172,49 @@ def test_summarize_check_skips_judge_errors() -> None:
     check = summarize_check([(labeled[0], ok), (labeled[1], bad)], judge_model="j")
     assert check.failed_cases == [labeled[1].id]
     assert check.agreement == 1.0
+
+
+def test_trust_refuses_a_check_with_failed_cases_or_thin_or_wrong_criteria() -> None:
+    from analyst.evals.judge import CriterionAgreement
+
+    def trust(check: JudgeCheck):  # type: ignore[no-untyped-def]
+        return evaluate_trust(check, judge_model="j", min_agreement=0.8, min_kappa=0.4)
+
+    def crit(n: int, agree: int) -> CriterionAgreement:
+        return CriterionAgreement(n=n, agree=agree, agreement=agree / n)
+
+    failed = _check(1.0, 1.0, failed_cases=["L01", "L02"], cases=15)
+    assert not trust(failed).trusted
+    assert "failed on 2/15" in trust(failed).reason
+    thin = _check(0.9, 0.7, per_criterion={"addresses_question": crit(2, 2)})
+    assert "fewer than 3 labels" in trust(thin).reason
+    wrong = _check(0.9, 0.7, per_criterion={"addresses_question": crit(4, 1)})
+    assert "addresses_question" in trust(wrong).reason
+    fine = _check(0.9, 0.7, per_criterion={"addresses_question": crit(4, 4)})
+    assert trust(fine).trusted
+
+
+async def test_judge_retries_transport_errors_but_not_other_failures() -> None:
+    import httpx
+
+    class Flaky(FakeChatModel):
+        fails: int = 0
+        n: int = 0
+
+        async def parse(self, **kw):  # type: ignore[no-untyped-def,override]
+            self.n += 1
+            if self.n <= self.fails:
+                raise httpx.ConnectError("reset")
+            return await super().parse(**kw)
+
+    llm = Flaky(parse_results=[verdict()])
+    llm.fails = 2
+    res = await judge_one(llm, "m", JudgeInput(turns=["q"]), retry_backoff_s=0)
+    assert res.error is None
+    assert llm.n == 3
+
+    dead = Flaky()
+    dead.fails = 99
+    res = await judge_one(dead, "m", JudgeInput(turns=["q"]), retry_backoff_s=0)
+    assert "ConnectError" in (res.error or "")
+    assert dead.n == 3  # first try plus two retries

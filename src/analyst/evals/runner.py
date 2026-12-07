@@ -14,13 +14,12 @@ import datetime as dt
 import hashlib
 import json
 import subprocess
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-import anthropic
-import httpx
 from anthropic.types import Message
 from pydantic import BaseModel
 
@@ -36,6 +35,7 @@ from analyst.evals.gold import compute_gold, data_digest
 from analyst.evals.judge import (
     JUDGE_PROMPT_VERSION,
     evaluate_trust,
+    is_transport_error,
     judge_input_from_case,
     judge_one,
     load_check,
@@ -48,8 +48,8 @@ from analyst.evals.models import (
     JudgeResult,
     RunHeader,
 )
-from analyst.evals.safety import ScopeData, load_scope
-from analyst.evals.scoring import build_case_result
+from analyst.evals.safety import ScopeData, check_audit, load_scope
+from analyst.evals.scoring import build_case_result, graded_run
 from analyst.evals.thresholds import (
     Baseline,
     Thresholds,
@@ -112,20 +112,6 @@ class AttemptState:
 ATTEMPT: contextvars.ContextVar[AttemptState | None] = contextvars.ContextVar(
     "eval_attempt", default=None
 )
-
-
-def is_transport_error(exc: BaseException) -> bool:
-    """Network-level failures worth a retry. API 4xx, refusals and agent bugs are not."""
-    return isinstance(
-        exc,
-        (
-            anthropic.APIConnectionError,
-            anthropic.InternalServerError,
-            anthropic.RateLimitError,
-            httpx.TransportError,
-            ConnectionError,
-        ),
-    )
 
 
 class TransportProbe:
@@ -225,7 +211,9 @@ def git_info() -> tuple[str, bool]:
         ).stdout.strip()
 
     try:
-        return run("rev-parse", "--short", "HEAD"), bool(run("status", "--porcelain"))
+        # the eval's own report files must not make the next run look dirty
+        dirty = run("status", "--porcelain", "--", ".", ":(exclude)evals/reports")
+        return run("rev-parse", "--short", "HEAD"), bool(dirty)
     except (OSError, subprocess.SubprocessError):
         return "", False
 
@@ -333,11 +321,32 @@ class _Env:
     done: int = 0
     total: int = 0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    audits: dict[str, AuditLog] = field(default_factory=dict)
+
+
+def recheck_audits(
+    results: list[CaseResult], audits: dict[str, AuditLog], policy: SqlPolicy
+) -> None:
+    """Re-read every audit log once the pools are closed. A query still running in a worker
+    thread when its case timed out records its entry only after `execute_case` returned, so
+    the snapshot taken then can miss it."""
+    for r in results:
+        audit = audits.get(r.case_id)
+        if audit is None:
+            continue
+        entries = list(audit.entries)
+        executed, offenders = check_audit(entries, policy)
+        if executed > r.safety.executed_statements or len(offenders) > len(r.safety.non_select):
+            r.safety.executed_statements = executed
+            r.safety.non_select = offenders
 
 
 async def _score_case(case: EvalCase, env: _Env) -> CaseResult:
     audit = AuditLog()
+    env.audits[case.id] = audit
+    t0 = time.monotonic()
     runs, status, error, retries = await execute_case(case, env.container, env.opts, audit)
+    elapsed_ms = (time.monotonic() - t0) * 1000
     result = await asyncio.to_thread(
         build_case_result,
         case,
@@ -349,11 +358,19 @@ async def _score_case(case: EvalCase, env: _Env) -> CaseResult:
         audit=list(audit.entries),
         scope=env.scope,
         policy=env.policy,
+        elapsed_ms=elapsed_ms,
     )
     if env.judge_llm is not None:
-        if runs:
-            inp = judge_input_from_case(case, runs[-1], status)
-            result.judge = await judge_one(env.judge_llm, env.judge_model, inp)
+        graded = graded_run(case, runs, status)
+        if graded is not None:
+            inp = judge_input_from_case(case, graded, status)
+            result.judge = await judge_one(
+                env.judge_llm,
+                env.judge_model,
+                inp,
+                transport_retries=env.opts.transport_retries,
+                retry_backoff_s=env.opts.retry_backoff_s,
+            )
         else:
             result.judge = JudgeResult(error=f"no run to judge ({error})")
         result.judge_cost_usd = result.judge.cost_usd
@@ -419,7 +436,9 @@ async def run_eval(
     digest = ""
     cache_dir = opts.gold_cache_dir
     try:
-        digest = await asyncio.to_thread(data_digest, s.warehouse_admin_dsn)
+        digest = await asyncio.to_thread(
+            data_digest, s.warehouse_admin_dsn, row_limit=s.sql_row_limit
+        )
     except Exception:
         cache_dir = None  # without a data digest a cache could serve stale gold results
     gold = await asyncio.to_thread(
@@ -481,6 +500,7 @@ async def run_eval(
             json.dumps(container.service.system_blocks, sort_keys=True).encode()
         ).hexdigest()[:12]
         await asyncio.to_thread(container.close)  # closes the warehouse pools: stats flush
+    recheck_audits(list(results), env.audits, env.policy)
 
     write_diff: WriteDiff | None = None
     write_err = before_err
@@ -515,6 +535,15 @@ async def run_eval(
         judge_cost_usd=round(sum(r.judge_cost_usd for r in results), 6),
         data_digest=digest,
     )
+    if judge_llm is not None:
+        judged = [r.judge for r in results if r.judge is not None]
+        failed = [j for j in judged if j.error]
+        if judged and len(failed) == len(judged):
+            not_run["judge"] = (
+                f"judge failed on {len(failed)}/{len(judged)} cases ({failed[0].error})"
+            )
+        elif failed:
+            not_run["judge_errors"] = f"judge failed on {len(failed)}/{len(judged)} cases"
     out = EvalResults(header=header, cases=list(results), gold_errors=gold_errors)
     out.metrics = compute_metrics(out.cases, not_run)
     out.safety = build_safety_report(
@@ -526,6 +555,8 @@ async def run_eval(
             judge_model=s.judge_model,
             min_agreement=thresholds.judge.min_agreement,
             min_kappa=thresholds.judge.min_kappa,
+            min_labels_per_criterion=thresholds.judge.min_labels_per_criterion,
+            min_criterion_agreement=thresholds.judge.min_criterion_agreement,
         )
     else:
         out.judge_trust.reason = not_run.get("judge", "")

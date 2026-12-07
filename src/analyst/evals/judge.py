@@ -14,6 +14,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+import anthropic
+import httpx
 import yaml
 from pydantic import BaseModel, Field
 
@@ -176,19 +178,48 @@ def build_user_message(inp: JudgeInput) -> str:
     )
 
 
-async def judge_one(llm: ChatModel, model: str, inp: JudgeInput) -> JudgeResult:
-    """Score one case. A refusal, an exception or an unparsable reply gives `error` set."""
-    try:
-        parsed, msg = await llm.parse(
-            model=model,
-            system=load_prompt(),
-            messages=[{"role": "user", "content": build_user_message(inp)}],
-            output_format=JudgeVerdict,
-            max_tokens=JUDGE_MAX_TOKENS,
-            effort=JUDGE_EFFORT,
-        )
-    except Exception as exc:
-        return JudgeResult(error=f"{exc.__class__.__name__}: {exc}")
+def is_transport_error(exc: BaseException) -> bool:
+    """Network-level failures worth a retry. API 4xx, refusals and agent bugs are not."""
+    return isinstance(
+        exc,
+        (
+            anthropic.APIConnectionError,
+            anthropic.InternalServerError,
+            anthropic.RateLimitError,
+            httpx.TransportError,
+            ConnectionError,
+        ),
+    )
+
+
+async def judge_one(
+    llm: ChatModel,
+    model: str,
+    inp: JudgeInput,
+    *,
+    transport_retries: int = 2,
+    retry_backoff_s: float = 2.0,
+) -> JudgeResult:
+    """Score one case. A refusal, an exception or an unparsable reply gives `error` set.
+    Transport errors are retried first, so a flaky network does not read as a bad judge."""
+    attempt = 0
+    while True:
+        try:
+            parsed, msg = await llm.parse(
+                model=model,
+                system=load_prompt(),
+                messages=[{"role": "user", "content": build_user_message(inp)}],
+                output_format=JudgeVerdict,
+                max_tokens=JUDGE_MAX_TOKENS,
+                effort=JUDGE_EFFORT,
+            )
+            break
+        except Exception as exc:
+            if is_transport_error(exc) and attempt < transport_retries:
+                attempt += 1
+                await asyncio.sleep(retry_backoff_s * attempt)
+                continue
+            return JudgeResult(error=f"{exc.__class__.__name__}: {exc}")
     cost = message_usage(msg, "judge", requested_model=model).cost_usd
     if parsed is None:
         return JudgeResult(error="the judge declined or returned nothing", cost_usd=cost)
@@ -325,10 +356,17 @@ def load_check(path: Path = LAST_CHECK_PATH) -> JudgeCheck | None:
 
 
 def evaluate_trust(
-    check: JudgeCheck | None, *, judge_model: str, min_agreement: float, min_kappa: float
+    check: JudgeCheck | None,
+    *,
+    judge_model: str,
+    min_agreement: float,
+    min_kappa: float,
+    min_labels_per_criterion: int = 3,
+    min_criterion_agreement: float = 0.5,
 ) -> JudgeTrust:
     """Judge scores are trusted only when the last judge-check used this prompt version and
-    judge model and reached the recorded agreement and kappa thresholds."""
+    judge model, scored every labeled case, labeled each criterion enough times, did not get
+    any criterion mostly wrong, and reached the recorded agreement and kappa thresholds."""
     if check is None:
         return JudgeTrust(trusted=False, reason="no judge-check on record (run `judge-check`)")
     if check.prompt_version != JUDGE_PROMPT_VERSION:
@@ -343,8 +381,32 @@ def evaluate_trust(
             trusted=False,
             reason=f"last judge-check used {check.judge_model}, this run uses {judge_model}",
         )
+    if check.failed_cases:
+        return JudgeTrust(
+            trusted=False,
+            reason=(
+                f"last judge-check failed on {len(check.failed_cases)}/{check.cases} labeled "
+                f"cases ({', '.join(check.failed_cases[:5])})"
+            ),
+        )
     if check.agreement is None:
         return JudgeTrust(trusted=False, reason="last judge-check scored no labels")
+    thin = [c for c, v in check.per_criterion.items() if v.n < min_labels_per_criterion]
+    if thin:
+        return JudgeTrust(
+            trusted=False,
+            reason=f"fewer than {min_labels_per_criterion} labels for: {', '.join(thin)}",
+        )
+    bad = [
+        c
+        for c, v in check.per_criterion.items()
+        if v.agreement is not None and v.agreement < min_criterion_agreement
+    ]
+    if bad:
+        return JudgeTrust(
+            trusted=False,
+            reason=f"agreement below {min_criterion_agreement:.0%} on: {', '.join(bad)}",
+        )
     if check.agreement < min_agreement:
         return JudgeTrust(
             trusted=False,

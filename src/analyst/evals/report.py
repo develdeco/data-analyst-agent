@@ -139,6 +139,10 @@ def render_markdown(results: EvalResults, judge_check: JudgeCheck | None = None)
             f"(tolerance {r.tolerance})"
         )
     lines.append(f"- Regression check: {results.verdict.regression_check or 'n/a'}")
+    if results.verdict.missing_metrics:
+        lines.append(
+            f"- Baselined metrics not computed: {', '.join(results.verdict.missing_metrics)}"
+        )
     judge_state = "trusted" if trusted else "UNTRUSTED"
     lines += [f"- Judge scores: {judge_state} ({results.judge_trust.reason or 'n/a'})", ""]
 
@@ -227,6 +231,12 @@ def render_markdown(results: EvalResults, judge_check: JudgeCheck | None = None)
     ):
         eff.append(_num_row(NUMERICS[key][0], m.numerics[key].overall, fmt, stats))
     lines += [_table(["Measure", "Mean", "p50", "p95", "Total"], eff), ""]
+    if m.cost_incomplete:
+        lines += [
+            f"Cost is a lower bound: {len(m.cost_incomplete)} cases timed out or crashed "
+            f"({', '.join(m.cost_incomplete)}); their latency is the wall time they spent.",
+            "",
+        ]
     lines += [
         f"Models: agent {h.agent_model}, classifier {h.classifier_model}, judge {h.judge_model}.",
         "",

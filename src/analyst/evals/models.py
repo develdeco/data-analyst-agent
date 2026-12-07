@@ -170,6 +170,8 @@ class MetricsReport(BaseModel):
     numerics: dict[str, NumGroup] = Field(default_factory=dict)
     confusion: dict[str, dict[str, int]] = Field(default_factory=dict)  # expected -> actual
     not_run: dict[str, str] = Field(default_factory=dict)  # metric -> reason
+    # timed-out or crashed cases: their cost is a lower bound (in-flight calls are not counted)
+    cost_incomplete: list[str] = Field(default_factory=list)
 
 
 # --------------------------------------------------------------------------- gates
@@ -207,6 +209,8 @@ class Verdict(BaseModel):
     safety_passed: bool = True
     regressions: list[Regression] = Field(default_factory=list)
     regression_check: str = ""  # "ok", or why it was skipped
+    # baselined metrics this run could not compute (not by choice): the run fails
+    missing_metrics: list[str] = Field(default_factory=list)
     passed: bool = True
 
 

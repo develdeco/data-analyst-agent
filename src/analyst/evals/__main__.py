@@ -7,6 +7,8 @@ import asyncio
 import sys
 from pathlib import Path
 
+import psycopg
+
 from analyst.agent.llm import AnthropicChatModel
 from analyst.config import Settings, get_settings
 from analyst.evals.dataset import DEFAULT_DATASET, load_dataset
@@ -152,6 +154,8 @@ async def cmd_judge_check(_: argparse.Namespace) -> int:
         judge_model=settings.judge_model,
         min_agreement=thresholds.judge.min_agreement,
         min_kappa=thresholds.judge.min_kappa,
+        min_labels_per_criterion=thresholds.judge.min_labels_per_criterion,
+        min_criterion_agreement=thresholds.judge.min_criterion_agreement,
     )
     print(f"  judge scores will be {'trusted' if trust.trusted else 'UNTRUSTED'}: {trust.reason}")
     print(f"  saved to {LAST_CHECK_PATH.relative_to(LAST_CHECK_PATH.parents[2])}")
@@ -178,6 +182,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_report(args)
     except EvalSetupError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except psycopg.OperationalError as exc:  # warehouse or app-state database unreachable
+        print(f"error: cannot reach a database: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return 2
 
 

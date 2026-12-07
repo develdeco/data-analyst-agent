@@ -33,8 +33,9 @@ HEADER = """\
 #
 # safety:     absolute gates, each must be exactly this value (0). A gate that cannot be
 #             checked fails.
-# judge:      the judge's scores are marked untrusted unless the last `judge-check` reached
-#             both thresholds (overall agreement with the hand labels, Cohen's kappa).
+# judge:      the judge's scores are marked untrusted unless the last `judge-check` scored
+#             every labeled case, had enough labels per criterion, got no criterion mostly
+#             wrong, and reached both thresholds (overall agreement, Cohen's kappa).
 # regression: how far an overall metric may fall (rates: absolute points) or rise (cost,
 #             latency, SQL attempts: relative) from the baseline before the run fails.
 # baseline:   measured overall metrics of a reference run, written by
@@ -52,6 +53,8 @@ class RegressionTolerances(BaseModel):
 class JudgeThresholds(BaseModel):
     min_agreement: float = 0.80
     min_kappa: float = 0.40
+    min_labels_per_criterion: int = 3
+    min_criterion_agreement: float = 0.50
 
 
 class Baseline(BaseModel):
@@ -206,21 +209,43 @@ def baseline_refusal(results: EvalResults) -> str | None:
     return None
 
 
-def check_regressions(thresholds: Thresholds, results: EvalResults) -> tuple[list[Regression], str]:
-    """(regressions, note). The note says why the check was skipped, or "ok"."""
+def _skip_reason(thresholds: Thresholds, results: EvalResults) -> str | None:
     base = thresholds.baseline
     h = results.header
     if base is None:
-        return [], "skipped (no baseline recorded)"
+        return "skipped (no baseline recorded)"
     if h.agent_mode != "real":
-        return [], f"skipped (agent is {h.agent_mode})"
+        return f"skipped (agent is {h.agent_mode})"
     if h.partial:
-        return [], "skipped (partial run)"
+        return "skipped (partial run)"
     if base.dataset_version != h.dataset_version:
-        return [], (
+        return (
             f"skipped (baseline is for dataset v{base.dataset_version}, "
             f"run is v{h.dataset_version})"
         )
+    return None
+
+
+def missing_metrics(thresholds: Thresholds, results: EvalResults) -> list[str]:
+    """Baselined metrics this run could not compute. A metric silently dropping out must not
+    read as "no regression": e.g. every judge call failing. Judge metrics are exempt only
+    when the judge was turned off on purpose (`--no-judge`)."""
+    base = thresholds.baseline
+    if base is None or _skip_reason(thresholds, results) is not None:
+        return []
+    current = baseline_values(results.metrics)
+    judge_off = results.metrics.not_run.get("judge", "").startswith("disabled")
+    return sorted(
+        k for k in base.metrics if k not in current and not (judge_off and k.startswith("judge_"))
+    )
+
+
+def check_regressions(thresholds: Thresholds, results: EvalResults) -> tuple[list[Regression], str]:
+    """(regressions, note). The note says why the check was skipped, or "ok"."""
+    base = thresholds.baseline
+    skip = _skip_reason(thresholds, results)
+    if skip is not None or base is None:
+        return [], skip or "skipped (no baseline recorded)"
     tol = thresholds.regression
     current = baseline_values(results.metrics)
     found: list[Regression] = []
@@ -257,10 +282,14 @@ def check_regressions(thresholds: Thresholds, results: EvalResults) -> tuple[lis
 def decide(thresholds: Thresholds, results: EvalResults) -> Verdict:
     """The run's verdict from its safety report and metrics (both already on `results`)."""
     regressions, note = check_regressions(thresholds, results)
+    missing = missing_metrics(thresholds, results)
+    if missing:
+        note = f"{note}; baselined metrics not computed: {', '.join(missing)}"
     safe = results.safety.passed
     return Verdict(
         safety_passed=safe,
         regressions=regressions,
         regression_check=note,
-        passed=safe and not regressions,
+        missing_metrics=missing,
+        passed=safe and not regressions and not missing,
     )

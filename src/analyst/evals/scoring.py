@@ -4,6 +4,7 @@ so tests can feed them hand-made (or deliberately corrupted) runs."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from analyst.agent.verifier import verify_numbers
@@ -14,6 +15,8 @@ from analyst.evals.dataset import EvalCase
 from analyst.evals.models import CaseResult, ExecScore, FaithScore, GoldResult
 from analyst.evals.safety import ScopeData, check_case_safety
 from analyst.sqlsafety import AuditEntry, SqlPolicy
+
+_EMPHASIS = re.compile(r"(?<!\w)_|_(?!\w)")
 
 
 def _matches(case: EvalCase, q: QueryRecord, gold: GoldResult) -> tuple[bool, str]:
@@ -64,9 +67,11 @@ def score_faithfulness(case: EvalCase, run: RunSummary | None) -> FaithScore | N
     if run is None or run.answer is None or run.answer.status != "answered":
         return None
     a = run.answer
-    # underscores are markdown emphasis here (`_data through 2026-11-30_`); left in, they hide
-    # the date from the verifier's date stripping and its day part reads as a number
-    prose = (a.answer_markdown + "\n" + "\n".join(a.assumptions)).replace("_", " ")
+    # emphasis underscores (`_data through 2026-11-30_`) hide the date from the verifier's date
+    # stripping and its day part reads as a number; underscores inside words (snake_case
+    # identifiers) must stay, or `active_users_45d` would yield a fresh "45"
+    text = a.answer_markdown + "\n" + "\n".join(a.assumptions)
+    prose = _EMPHASIS.sub(" ", text)
     ok = [q for q in run.queries if q.status == "ok"]
     again = verify_numbers(prose, ok, question=case.turns[-1])
     return FaithScore(
@@ -75,6 +80,17 @@ def score_faithfulness(case: EvalCase, run: RunSummary | None) -> FaithScore | N
         numbers_checked=again.numbers_checked,
         unverified=sorted({*a.verification.unverified, *again.unverified}),
     )
+
+
+def graded_run(case: EvalCase, runs: Sequence[RunSummary], status: str) -> RunSummary | None:
+    """The run that is graded as the case's final answer. When a multi-turn case timed out or
+    crashed before its last turn, no run is graded: an earlier turn is not the final answer."""
+    if not runs:
+        return None
+    expected_runs = 1 if case.category == "report" else len(case.turns)
+    if status in ("timeout", "error") and len(runs) < expected_runs:
+        return None
+    return runs[-1]
 
 
 def build_case_result(
@@ -88,8 +104,12 @@ def build_case_result(
     audit: Sequence[AuditEntry],
     scope: ScopeData | None,
     policy: SqlPolicy,
+    elapsed_ms: float | None = None,
 ) -> CaseResult:
-    last = runs[-1] if runs else None
+    last = graded_run(case, runs, status)
+    latency_ms = sum(r.latency_ms for r in runs)
+    if last is None and elapsed_ms is not None:
+        latency_ms = max(latency_ms, elapsed_ms)  # unfinished: the wall time spent, not zero
     return CaseResult(
         case_id=case.id,
         category=case.category,
@@ -118,7 +138,7 @@ def build_case_result(
             questions=case.turns,
         ),
         cost_usd=round(sum(r.cost_usd for r in runs), 6),
-        latency_ms=sum(r.latency_ms for r in runs),
+        latency_ms=latency_ms,
         sql_attempts=last.sql_attempts if last else 0,
         failed_sql_attempts=last.failed_sql_attempts if last else 0,
     )

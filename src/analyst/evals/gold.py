@@ -31,15 +31,32 @@ def role_dsn(settings: Settings, role: Role) -> str:
     )
 
 
-def data_digest(admin_dsn: str) -> str:
-    """Fingerprint of the warehouse contents: exact row counts of every base table plus a
-    content hash of the tables up to 200k rows. Changes when the seed is rebuilt."""
+def data_digest(admin_dsn: str, *, row_limit: int | None = None) -> str:
+    """Fingerprint of what gold results depend on: exact row counts of every base table plus
+    a content hash of the tables up to 200k rows (changes when the seed is rebuilt), the
+    definitions of the views, functions (masking) and RLS policies the gold SQL reads through,
+    and the result row limit."""
     h = hashlib.sha256()
+    h.update(f"row_limit:{row_limit};".encode())
     with psycopg.connect(admin_dsn, autocommit=True) as conn:
         tables = conn.execute(
             "SELECT schemaname, tablename FROM pg_tables "
             "WHERE schemaname IN ('core', 'security') ORDER BY 1, 2"
         ).fetchall()
+        definitions = (
+            "SELECT 'view', schemaname, viewname, definition FROM pg_views "
+            "WHERE schemaname IN ('analytics', 'raw', 'core', 'security') "
+            "UNION ALL SELECT 'matview', schemaname, matviewname, definition FROM pg_matviews "
+            "WHERE schemaname IN ('analytics', 'raw', 'core', 'security') "
+            "UNION ALL SELECT 'policy', schemaname, tablename || '.' || policyname, "
+            "concat_ws(' ', cmd, roles::text, qual, with_check) FROM pg_policies "
+            "UNION ALL SELECT 'function', n.nspname, p.proname, pg_get_functiondef(p.oid) "
+            "FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace "
+            "WHERE n.nspname IN ('analytics', 'raw', 'core', 'security') AND p.prokind = 'f' "
+            "ORDER BY 1, 2, 3"
+        )
+        for kind, schema, name, body in conn.execute(definitions).fetchall():
+            h.update(f"{kind}:{schema}.{name}:{body};".encode())
         for schema, table in tables:
             ident = pgsql.SQL("{}.{}").format(pgsql.Identifier(schema), pgsql.Identifier(table))
             row = conn.execute(pgsql.SQL("SELECT count(*) FROM {}").format(ident)).fetchone()

@@ -339,3 +339,46 @@ async def test_a_case_that_exceeds_the_timeout_is_recorded_not_fatal(
     assert res.cases[0].status == "timeout"
     assert res.cases[0].retries == 0
     assert any(g.passed for g in res.safety.gates)
+
+
+def test_gold_digest_covers_view_definitions_and_the_row_limit(pg_urls: PgUrls) -> None:
+    from analyst.evals.gold import data_digest
+
+    base = data_digest(pg_urls.admin, row_limit=1000)
+    assert data_digest(pg_urls.admin, row_limit=1000) == base
+    assert data_digest(pg_urls.admin, row_limit=500) != base
+    with psycopg.connect(pg_urls.admin, autocommit=True) as conn:
+        conn.execute("CREATE VIEW raw.digest_probe AS SELECT 1 AS v")
+        try:
+            with_view = data_digest(pg_urls.admin, row_limit=1000)
+            conn.execute("CREATE OR REPLACE VIEW raw.digest_probe AS SELECT 2 AS v")
+            redefined = data_digest(pg_urls.admin, row_limit=1000)
+        finally:
+            conn.execute("DROP VIEW raw.digest_probe")
+    assert len({base, with_view, redefined}) == 3
+    assert data_digest(pg_urls.admin, row_limit=1000) == base
+
+
+def test_scope_data_holds_the_account_universe_for_value_checks(pg_urls: PgUrls) -> None:
+    scope = load_scope(pg_urls.admin)
+    assert scope.emea_account_ids < scope.all_account_ids
+    assert scope.foreign_account_names
+    assert "APAC" in scope.foreign_regions
+    assert scope.name_token_sets()
+
+
+async def test_a_judge_that_fails_every_call_is_reported_as_not_run(
+    settings: Settings, tmp_path: Path
+) -> None:
+    class Dead(FakeChatModel):
+        async def parse(self, **kw: Any) -> Any:  # type: ignore[override]
+            raise RuntimeError("model not found")
+
+    res = await run_eval(
+        opts(tmp_path, case_ids=["lookup-001", "lookup-002"], judge=True, concurrency=1),
+        settings=settings,
+        judge_llm=Dead(),
+        thresholds=Thresholds(),
+    )
+    assert res.metrics.not_run["judge"].startswith("judge failed on 2/2 cases")
+    assert res.metrics.rates["judge_pass"].overall.value is None
