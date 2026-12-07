@@ -67,6 +67,7 @@ from analyst.warehouse.stats import (
 )
 
 AgentMode = Literal["real", "oracle", "saboteur"]
+OFFLINE_MODEL = "none (offline stand-in)"
 EVALS_DIR = REPO_ROOT / "evals"
 REPORTS_DIR = EVALS_DIR / "reports"
 Progress = Callable[[str], None]
@@ -425,6 +426,9 @@ async def run_eval(
             judge_llm = llm
     else:
         agent_llm = llm or OracleChatModel()  # rebuilt with gold results below when not given
+        # No model is called: record that, so the stand-in's placeholder token counts are not
+        # priced as a real model and the report cannot be read as a model run.
+        s = s.model_copy(update={"agent_model": OFFLINE_MODEL, "classifier_model": OFFLINE_MODEL})
 
     if not opts.judge:
         judge_llm = None

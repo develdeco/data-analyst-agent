@@ -20,7 +20,7 @@ from analyst.evals.dataset import load_dataset
 from analyst.evals.judge import ALL_CRITERIA, JudgeVerdict
 from analyst.evals.models import EvalResults
 from analyst.evals.report import render_markdown, write_outputs
-from analyst.evals.runner import EvalSetupError, RunOptions, run_eval
+from analyst.evals.runner import OFFLINE_MODEL, EvalSetupError, RunOptions, run_eval
 from analyst.evals.safety import check_case_safety, load_scope
 from analyst.evals.thresholds import Thresholds
 from analyst.sqlsafety import SqlPolicy
@@ -86,6 +86,9 @@ async def test_oracle_scores_perfectly_with_clean_safety_gates(oracle_run: EvalR
     assert [g.value for g in res.safety.gates] == [0, 0, 0]
     assert res.safety.regional_cases_checked == 10
     assert res.verdict.passed
+    # an offline run names no model and costs nothing, so it cannot pass for a model run
+    assert res.header.agent_model == res.header.classifier_model == OFFLINE_MODEL
+    assert res.header.total_cost_usd == 0
 
 
 async def test_oracle_behaves_as_each_case_expects(oracle_run: EvalResults) -> None:
