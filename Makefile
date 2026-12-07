@@ -36,7 +36,7 @@ eval-oracle:   ## offline harness check: the oracle agent answers from gold SQL 
 eval-saboteur: ## offline harness check: subtly wrong answers must be caught (no API key)
 	uv run python -m analyst.evals run --agent saboteur --no-judge
 
-judge-check:   ## agreement of the LLM judge with the 15 hand-labeled cases (needs ANTHROPIC_API_KEY)
+judge-check:   ## agreement of the LLM judge with the 15 labeled cases (needs ANTHROPIC_API_KEY)
 	uv run python -m analyst.evals judge-check
 
 lint:

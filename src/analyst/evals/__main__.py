@@ -57,7 +57,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="store this run's overall metrics as the baseline in thresholds.yaml",
     )
 
-    sub.add_parser("judge-check", help="score the judge against the hand-labeled cases")
+    sub.add_parser("judge-check", help="score the judge against the labeled cases")
 
     rep = sub.add_parser("report", help="re-render the Markdown report of a results directory")
     rep.add_argument("directory", type=Path)

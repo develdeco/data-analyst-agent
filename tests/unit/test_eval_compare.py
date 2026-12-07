@@ -110,7 +110,7 @@ def test_all_numeric_rows_match_with_tolerance_in_any_order() -> None:
     assert cmp(["a", "b"], agent, ["a", "b"], gold, numeric_rel_tol=0.005).matched
 
 
-# ---- review fixes: assignment matching, identifier columns, timestamps ----------------
+# ---- assignment matching, identifier columns, timestamps ----------------
 
 
 def test_unordered_rows_match_as_an_assignment_not_first_fit() -> None:

@@ -1,7 +1,7 @@
 """Shared types that cross module boundaries (agent, warehouse, api, appstate, evals).
 
-Changing anything here changes a contract: do it through the orchestrator, not
-inside one module's work.
+Changing anything here changes a contract: update every caller, its tests and the
+`web/src/api/types.ts` mirror in the same change.
 """
 
 from __future__ import annotations

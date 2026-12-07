@@ -2,7 +2,7 @@
 
 `cases.yaml` holds 146 cases for the Lumenkin analyst agent. The schema is the contract in
 `src/analyst/evals/dataset.py`. Cases were written from the dataset reference
-(`docs/dataset.md`), the generator and the semantic layer, without looking at the agent: each
+(`docs/dataset.md`), the generator and the semantic layer, independently of the agent: each
 case grades what a careful analyst should answer. "Today" is 2026-12-01, "last month" is
 November 2026, "last quarter" is Q3 2026, the reporting time zone is America/New_York.
 
@@ -16,8 +16,8 @@ reference figures in `notes` instead of one gold query.
 
 ## How the gold SQL was checked
 
-Every gold query was run as its case's role against the full-scale warehouse (seed 7, container
-`daa-seed-a`, finance and `app_regional_emea` logins): all 116 run, none errors, none is empty
+Every gold query was run as its case's role against the full-scale warehouse (seed 7, finance
+and `app_regional_emea` logins): all 116 run, none errors, none is empty
 except `permission-006` (0 by design). Results were read for plausibility against
 `docs/dataset.md` (headline MRR 4,534,942.50, 1,228 active accounts, NRR 0.987, GRR 0.889, ...).
 `tests/integration/test_gold_sql.py` also runs every gold query as its role against the tiny

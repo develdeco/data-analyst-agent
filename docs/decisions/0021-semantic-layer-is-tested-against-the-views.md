@@ -19,12 +19,10 @@ agent happens to use that metric.
 - An integration test executes every rendered metric template, series template and verified
   query as the finance role through `GuardedExecutor` against the Testcontainers warehouse.
 - `SemanticLayer.table_details(name)` returns columns (type, description, synonyms, sensitive),
-  primary key, grain and joins for the `get_table_details` tool (additive).
+  primary key, grain and joins for the `get_table_details` tool.
 
 ## Consequences
-- No metric template needed fixing: all 16 metrics (and the MRR series), plus both verified
-  queries, parsed, resolved and executed unchanged. Only descriptions and synonyms were edited,
-  so no metric's meaning moved.
+- All 16 metrics (and the MRR series), plus both verified queries, parse, resolve and execute.
 - Changing a view or the layer without the other fails a unit test immediately.
 - The tiny seed may return NULL for some metrics; the integration test asserts execution, and
   non-NULL results only for mrr, arr, active_accounts and billings.

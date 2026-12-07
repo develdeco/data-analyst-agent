@@ -18,7 +18,7 @@ absolute; quality is relative to a measured reference.
   p95 latency) with the dataset version, case count, model ids, commit and date. It refuses
   an offline agent, a partial run or a run with a failed safety gate.
 - Regression checks are skipped, with the reason in the report, for offline agents, partial
-  runs, a different dataset version and when no baseline exists. The first real run has no
+  runs, a different dataset version and when no baseline exists. A first real run has no
   baseline to regress from: record one with it.
 
 ## Consequences

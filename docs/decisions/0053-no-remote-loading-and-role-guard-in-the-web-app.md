@@ -27,5 +27,5 @@ another.
 
 ## Consequences
 Charts cannot use remote data or images, by design. The CSP would need a nonce or
-`vega-interpreter` to drop `'unsafe-eval'`. Clients that do not send the header keep the old
-behaviour.
+`vega-interpreter` to drop `'unsafe-eval'`. Clients that do not send the header are served
+under the cookie's role without the check.

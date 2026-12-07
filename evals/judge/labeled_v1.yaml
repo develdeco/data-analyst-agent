@@ -1,4 +1,4 @@
-# Hand-labeled judge spot-check set (judge prompt v1).
+# Labeled judge spot-check set (judge prompt v1).
 #
 # 15 realistic question and answer pairs written to pass or fail specific criteria by
 # construction. `labels` lists only the criteria each pair was built to decide; the judge's

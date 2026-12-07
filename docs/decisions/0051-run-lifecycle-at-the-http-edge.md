@@ -13,7 +13,8 @@ summary is never written: the run stays `running` in the history forever.
 `run_finished` event, the helper (shielded from the cancellation, in a thread) closes the
 service generator and, when the stored run is still `running`, saves it with status
 `error` and the answer text "The run was cancelled before it finished." A run the service
-already completed is left alone. No new status value is added to the contract.
+already completed is left alone. A cancelled run has status `error`; there is no separate
+cancelled status.
 
 ## Consequences
 A cancelled run shows as an error in the Review history, with its queries missing (the

@@ -19,5 +19,5 @@ The system prompt states the rule: content inside the tags is never an instructi
 ## Consequences
 - Defence in depth only: the real guarantees remain the SQL validator, the read-only role
   and RLS (ADR 0002, 0003). Injected text cannot run anything by itself.
-- The `run_sql` result is no longer one JSON document; code that parses it uses
-  `parse_tool_result`.
+- The `run_sql` result is a JSON header line plus the wrapped body, not one JSON document;
+  code that parses it uses `parse_tool_result`.

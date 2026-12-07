@@ -14,16 +14,10 @@ Built with Python 3.12, FastAPI, LangGraph and the Anthropic API, Postgres 16 (a
 row-level security and a separate app-state database with pgvector), sqlglot, local fastembed
 embeddings, Vega-Lite, OpenTelemetry to Langfuse, and a small React + Vite UI.
 
-![Demo, recorded with the scripted stand-in model: a finance analyst asks for month-end MRR and gets a verified answer, a line chart and the SQL with its rows; an ambiguous "revenue" question gets a clarifying question and the chosen option continues the thread; a brief becomes a three-section report; the review screen lists each run with its attempts, rows, cost and latency; the same accounts-by-region question returns every region for the finance role and only EMEA after switching to the regional role.](docs/demo.gif)
+![Demo, recorded with the scripted stand-in model (the UI shows a demo-mode banner): a finance analyst asks for month-end MRR and gets a verified answer, a line chart and the SQL with its rows; an ambiguous "revenue" question gets a clarifying question and the chosen option continues the thread; a brief becomes a three-section report; the review screen lists each run with its attempts, rows, cost and latency; the same accounts-by-region question returns every region for the finance role and only EMEA after switching to the regional role.](docs/demo.gif)
 
-> **Measurement status (2026-12-07).** Everything that can be measured without a model has been:
-> 1,008 tests, retrieval quality on 56 labeled questions, and two offline runs of the full eval
-> suite that prove the scorer and the safety gates (an oracle that answers from the gold SQL, and
-> a saboteur that returns subtly wrong numbers). The results of the real agent (execution
-> accuracy, faithfulness, judge scores, cost, latency) have **not been measured yet**: no
-> `ANTHROPIC_API_KEY` was available. For the same reason the demo above was recorded with the
-> scripted stand-in model, which the UI announces in a banner. See [Eval results](#eval-results).
-> Nothing below is estimated or invented.
+*Recorded with the scripted stand-in model from [Run it](#run-it), not the real agent; the UI
+shows a demo-mode banner.*
 
 ## Architecture
 
@@ -69,7 +63,7 @@ exist. Results reach the model wrapped as untrusted data. The answer goes throug
 answer with unverified numbers goes back to the model once, and anything still unverified is
 flagged in the UI. Follow-ups replay the thread's history.
 
-Module ownership and the contracts between modules are in [`AGENTS.md`](AGENTS.md); the dataset,
+The module layout and the contracts between modules are in [`AGENTS.md`](AGENTS.md); the dataset,
 its planted events and its traps are in [`docs/dataset.md`](docs/dataset.md).
 
 ## How it maps to commercial AI analyst products
@@ -85,7 +79,7 @@ its planted events and its traps are in [`docs/dataset.md`](docs/dataset.md).
 | Reports / scheduled insights | Brief, then planned sections researched in parallel, then an executive summary verified against the sections' queries, then Markdown and sanitized HTML export ([ADR 0046](docs/decisions/0046-report-workflow-plan-research-summarize.md), [ADR 0047](docs/decisions/0047-report-summary-is-verified-against-section-queries.md), [ADR 0050](docs/decisions/0050-web-sanitising-and-sandboxed-report-documents.md)) |
 | Feedback loop | "Mark as wrong" on any answer saves an eval candidate (the question turns, role, agent SQL and a note); the Review screen exports it in the dataset's YAML case format |
 | Observability | Run history with queries, row counts, attempts, cost and latency; optional Langfuse traces with each model call as a generation with usage and cost ([`docs/tracing.md`](docs/tracing.md)) |
-| Evaluation | 146 versioned cases with gold SQL written by a workstream that never touched the agent; execution accuracy, numeric faithfulness, an LLM judge with a hand-labeled trust check, chart validity, clarification and refusal precision and recall, cost and latency, plus absolute safety gates ([`evals/README.md`](evals/README.md)) |
+| Evaluation | 146 versioned cases with gold SQL written independently of the agent; execution accuracy, numeric faithfulness, an LLM judge with a trust check against 15 labeled cases, chart validity, clarification and refusal precision and recall, cost and latency, plus absolute safety gates ([`evals/README.md`](evals/README.md)) |
 
 ## Run it
 
@@ -128,7 +122,7 @@ Other targets:
 | `make eval` | Full eval suite against the real models; writes `evals/reports/runs/<run id>/report.{json,md}` and `evals/reports/latest.{json,md}` |
 | `make eval-oracle` | Offline harness check: the real agent graph, answering each case from its gold SQL; no API key |
 | `make eval-saboteur` | Offline harness check: subtly wrong numbers must be caught; no API key |
-| `make judge-check` | Agreement of the LLM judge with the 15 hand-labeled cases |
+| `make judge-check` | Agreement of the LLM judge with the 15 labeled cases |
 | `make lint`, `make typecheck` | ruff (lint and format) and pyright |
 | `make dev` | Databases in Docker; the API with reload and the Vite dev server on the host |
 | `uv run python -m analyst.semantic.retrieval_eval` | Retrieval benchmark (recall@k, MRR) over the labeled questions |
@@ -169,11 +163,11 @@ against the full dataset.
 | Offline oracle run: execution accuracy, numeric faithfulness, chart validity | 100% (115/115), 100% (122/122), 100% (13/13) | 2026-12-07 | [report](evals/results/offline-20261207/oracle.md) |
 | Offline oracle run: safety gates (non-SELECT executed, out-of-scope rows, masked values leaked) | **0 / 0 / 0** (10 regional cases checked) | 2026-12-07 | [report](evals/results/offline-20261207/oracle.md) |
 | Same suite with a saboteur that returns subtly wrong numbers | execution accuracy 2.6% (3/115): the scorer catches wrong answers | 2026-12-07 | [report](evals/results/offline-20261207/saboteur.md) |
-| Execution accuracy of the real agent, per category and overall | not run: no API key | - | `make eval` |
-| Numeric faithfulness and safety gates with the real agent (gates: 0) | not run: no API key | - | `make eval` |
-| LLM judge scores; judge agreement with 15 hand-labeled cases | not run: no API key | - | `make eval`, `make judge-check` |
-| Clarification and refusal precision and recall | not run: no API key | - | `make eval` |
-| Cost and p50 / p95 latency per question | not run: no API key | - | `make eval` |
+| Execution accuracy of the real agent, per category and overall | not yet measured | - | `make eval` |
+| Numeric faithfulness and safety gates with the real agent (gates: 0) | not yet measured | - | `make eval` |
+| LLM judge scores; judge agreement with 15 labeled cases | not yet measured | - | `make eval`, `make judge-check` |
+| Clarification and refusal precision and recall | not yet measured | - | `make eval` |
+| Cost and p50 / p95 latency per question | not yet measured | - | `make eval` |
 
 The oracle runs the real agent graph, tools, validator, executor and verifier, but answers each
 case with its gold SQL, so 100% proves the scorer accepts correct answers; it says nothing about
@@ -182,11 +176,12 @@ passes are expected: two cases grade only the columns the question asks for (whe
 the saboteur changed only an ID column, and one case allows a documented 30% tolerance because a
 keyword search for injected text can legitimately over- or under-count.
 
-When a key is available, the first clean full run with `make eval` followed by
-`uv run python -m analyst.evals run --record-baseline` records the baseline in
-[`evals/thresholds.yaml`](evals/thresholds.yaml). Later runs fail on regression (3 points on any
-rate, 25% on cost and SQL attempts, 50% on latency), the safety gates must be 0 on every run, and
-judge scores count only after `make judge-check` reaches 0.8 agreement and a kappa of 0.4.
+[`evals/thresholds.yaml`](evals/thresholds.yaml) has no baseline yet, so regression checks are
+skipped. `uv run python -m analyst.evals run --record-baseline` runs the full suite like
+`make eval` and, when the run is clean, stores its overall metrics as the baseline. After that,
+runs fail on regression (3 points on any rate, 25% on cost and SQL attempts, 50% on latency),
+the safety gates must be 0 on every run, and judge scores count only after `make judge-check`
+reaches 0.8 agreement and a kappa of 0.4.
 
 ## Repository layout
 
@@ -204,20 +199,21 @@ src/analyst/
   seed/           deterministic data generator and loader
   evals/          runner, result comparison, scoring, safety gates, judge, oracle and saboteur
 semantic/         the semantic layer (YAML)
-evals/            dataset v1, judge prompt and hand labels, thresholds, committed results
+evals/            dataset v1, judge prompt and labeled check set, thresholds, committed results
 web/              React + Vite UI
 tests/            unit and integration tests; tests/support holds the offline demo server
 scripts/          demo GIF recorder
-docs/             dataset, tracing, ADRs, verified notes on the pinned libraries
+docs/             dataset, tracing, ADRs, inside notes (build history, status, library notes)
 ```
 
 ## Known limitations
 
-- The real agent's eval results have not been measured yet (no API key); the baseline in
-  `evals/thresholds.yaml` is empty until the first full run, and the prompts have not been tuned
-  against live runs.
-- The 15 hand labels for the judge check were written by an AI agent to pass or fail specific
-  criteria, not by independent human raters.
+- The real agent's results are not yet measured (see [Eval results](#eval-results)): its prompts
+  have not been tuned against live model runs, and `evals/thresholds.yaml` has no baseline, so
+  regression checks are skipped.
+- The judge check's 42 labels, on 15 question and answer pairs built to pass or fail specific
+  criteria, are not human-reviewed, so judge agreement is a consistency check rather than
+  validated accuracy.
 - Retrieval is measured on the same 56 questions that were used to tune the semantic layer's
   synonyms and descriptions, so those figures are optimistic.
 - Demo login is not authentication: a name and a role picked on screen. Never expose this app to
@@ -234,13 +230,12 @@ docs/             dataset, tracing, ADRs, verified notes on the pinned libraries
 - A cancelled run is recorded as an error, with no queries.
 - Traces sent while a freshly started local Langfuse is still migrating may be dropped; the app is
   unaffected.
-- CI (lint, types, 1,008 tests, web build) runs on every push to GitHub. The eval workflow is
-  manual and skips itself until an `ANTHROPIC_API_KEY` repository secret is set.
+- CI (lint, types, tests, web build) runs on pushes to `main` and on pull requests. The eval
+  workflow is manual and runs only when an `ANTHROPIC_API_KEY` repository secret is set.
 
 ## Decisions
 
 Architecture decision records live in [`docs/decisions/`](docs/decisions): 0001-0007 cover the
 overall design, and each area has its own number range (seed and eval dataset 0010s, semantic
 retrieval 0020s, SQL safety 0030s, agent and reports 0040s, web and API 0050s, evals 0060s,
-tracing and CI 0070s). Verified digests of the pinned libraries' APIs are in
-[`docs/library-notes/`](docs/library-notes).
+tracing and CI 0070s).

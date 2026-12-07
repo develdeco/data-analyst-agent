@@ -4,11 +4,11 @@ AI data analyst POC: a business question goes through a LangGraph agent that ret
 schema and metric definitions, writes and validates read-only SQL, runs it on Postgres as
 the user's database role, verifies every number in its prose, and streams the result.
 
-## Layout and ownership
+## Layout and contracts
 
 | Path | What | Contract files |
 |---|---|---|
-| `src/analyst/domain.py`, `events.py`, `config.py` | Shared types, SSE events, settings | orchestrator only |
+| `src/analyst/domain.py`, `events.py`, `config.py` | Shared types, SSE events, settings | the whole files |
 | `src/analyst/warehouse/` + `sql/` | `Warehouse` interface, Postgres impl, roles/RLS DDL, write-activity stats | `base.py`, `sql/020_tables.sql` columns |
 | `src/analyst/sqlsafety/` | sqlglot validator, guarded executor, audit log | `validate_sql`, `GuardedExecutor.run` |
 | `src/analyst/semantic/` + `semantic/semantic_layer.yaml` | Semantic layer models, retrieval | `SemanticRetriever`, metric meanings |
@@ -22,10 +22,11 @@ the user's database role, verifies every number in its prose, and streams the re
 | `src/analyst/evals/` + `evals/` | Eval runner, scoring; dataset, thresholds, reports | `evals/dataset.py` schema |
 | `web/` | React + Vite UI | `web/src/api/types.ts` mirrors `events.py`/`domain.py` |
 | `docs/decisions/` | ADRs | - |
-| `docs/library-notes/` | Verified API digests of pinned libraries: read these before coding against anthropic, langgraph, langfuse, sqlglot, fastembed, pgvector, altair, testcontainers, FastAPI SSE | - |
+| `docs/inside-notes/` | How the project was built, its status and open work; `library-notes/` holds verified API digests of pinned libraries: read these before coding against anthropic, langgraph, langfuse, sqlglot, fastembed, pgvector, altair, testcontainers, FastAPI SSE | - |
 
-Contract files change only through the orchestrator. If your work needs a contract change,
-say so in your report instead of editing it.
+Other modules depend on the contract files, so change one as a step of its own: update every
+caller and its tests in the same change, and `web/src/api/types.ts` when `events.py` or
+`domain.py` changes.
 
 ## Rules
 
@@ -36,7 +37,7 @@ say so in your report instead of editing it.
 - Model IDs come from settings/env; never hard-code them outside `config.py` defaults and
   the price table in `agent/pricing.py`.
 - Anthropic SDK 2.x: no `temperature`, no forced `tool_choice`, no assistant prefill; replay
-  assistant content unchanged. See `docs/library-notes/anthropic-sdk.md`.
+  assistant content unchanged. See `docs/inside-notes/library-notes/anthropic-sdk.md`.
 - Async code calls psycopg (sync) through `asyncio.to_thread`; async psycopg breaks on the
   Windows Proactor loop.
 - Tests never touch the network: use `FakeChatModel` and Testcontainers (`tests/conftest.py`).

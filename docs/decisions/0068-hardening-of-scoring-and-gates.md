@@ -1,16 +1,16 @@
-# 0068 - Review hardening: exact identifiers, assignment matching, honest gates
+# 0068 - Hardening: exact identifiers, assignment matching, honest gates
 
 Status: accepted (2026-12-07)
 
 ## Context
-An independent review of the eval runner found cases where the scorer or a gate gave the
-wrong answer silently. Each decision below closes one of them.
+The scorer and the gates could give the wrong answer silently in several cases.
+Each decision below closes one of them.
 
 ## Decision
 - Execution accuracy compares identifier-like gold columns exactly (`id`, `*_id`, `year`,
   `*_year`, by gold column name). A tolerance on ids gave credit for a neighbouring entity
-  (the five latest users instead of the five earliest). `CompareSpec` is unchanged: a
-  per-case opt-in flag was not needed, so no dataset contract change.
+  (the five latest users instead of the five earliest). The rule applies to every case by gold
+  column name; `CompareSpec` has no per-case flag for it.
 - Unordered rows are matched by augmenting paths inside each bucket, never first-fit.
   Datetimes sort and compare by instant and stay out of the bucket key.
 - The independent faithfulness check strips only markdown emphasis underscores
@@ -34,6 +34,7 @@ wrong answer silently. Each decision below closes one of them.
 - Setup failures (an unreachable database) exit 2; the git dirty flag ignores `evals/reports`.
 
 ## Consequences
-- Thresholds gained two judge fields with defaults, so existing `thresholds.yaml` files load.
+- `min_labels_per_criterion` and `min_criterion_agreement` have defaults (3 and 0.50), so a
+  `thresholds.yaml` without them loads.
 - Known limits: tables above 200k rows are still fingerprinted by row count; the label set has
   only three labels for several criteria, so trust stays at the floor until it grows.

@@ -1,4 +1,4 @@
-# 0063 - The LLM judge is versioned, structured and spot-checked against hand labels
+# 0063 - The LLM judge is versioned, structured and spot-checked against labeled cases
 
 Status: accepted (2026-12-07)
 
@@ -30,4 +30,7 @@ with a human, and a changed prompt or model silently changes every score.
 ## Consequences
 - The check needs the real judge model: it cannot run in CI without a key. Tests script the
   verdicts with `FakeChatModel`.
-- Per-criterion kappa on 3-6 labels is indicative only; the pooled figure gates trust.
+- Per-criterion kappa on 3 to 11 labels (3 for four of the seven criteria) is indicative only;
+  the pooled figure gates trust.
+- The 15 labeled cases are not reviewed by a person, so agreement with them is not agreement
+  with a human.

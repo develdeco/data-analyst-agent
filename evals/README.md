@@ -7,10 +7,10 @@ Design records: ADR 0007, 0012 and 0060-0068 in `docs/decisions/`.
 uv run python -m analyst.evals run                     # full run, real agent (needs ANTHROPIC_API_KEY)
 uv run python -m analyst.evals run --cases lookup-001,ts-005 --concurrency 2
 uv run python -m analyst.evals run --category report --limit 2 --no-judge
-uv run python -m analyst.evals run --record-baseline   # after a clean full real run
+uv run python -m analyst.evals run --record-baseline   # full real run; stored as the baseline if clean
 uv run python -m analyst.evals run --agent oracle --no-judge    # offline: no key, harness check
 uv run python -m analyst.evals run --agent saboteur --no-judge  # offline: wrong answers must be caught
-uv run python -m analyst.evals judge-check             # judge vs the 15 hand labels (needs a key)
+uv run python -m analyst.evals judge-check             # judge vs the 15 labeled cases (needs a key)
 uv run python -m analyst.evals report evals/reports/runs/<run id>   # re-render report.md
 ```
 
@@ -45,5 +45,6 @@ not run says "not run (reason)", never 0%.
 ## Files
 
 - `thresholds.yaml`: safety limits, judge trust thresholds, regression tolerances, baseline.
-- `judge/prompt_v1.md`, `judge/labeled_v1.yaml`: the judge prompt and its hand-labeled check set.
+- `judge/prompt_v1.md`, `judge/labeled_v1.yaml`: the judge prompt and its labeled check set
+  (15 cases with 42 labels, not reviewed by a person).
 - `reports/judge_check.json`: result of the last `judge-check` (written by it).

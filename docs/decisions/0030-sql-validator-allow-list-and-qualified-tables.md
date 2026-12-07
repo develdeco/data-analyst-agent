@@ -3,7 +3,7 @@
 Status: accepted (2026-12-07)
 
 ## Context
-ADR 0003 gave the validator a function deny-list and a schema allow-list. Review found a
+ADR 0003 gave the validator a function deny-list and a schema allow-list. That left a
 hole: an unqualified table name was assumed to live in `analytics`, but Postgres resolves
 it through `search_path` with `pg_catalog` implicitly first, so `SELECT * FROM pg_roles`
 passed validation and ran against the system catalog. A deny-list of functions has the same

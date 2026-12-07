@@ -182,8 +182,8 @@ def test_inactive_accounts_is_not_a_synonym_of_the_active_metric(layer: Semantic
     assert "complement" in metric.description
 
 
-# Synonyms that copied phrases from tests/data/retrieval_cases.yaml were removed (ADR 0020):
-# they made the quality floor measure the copy. Keep them out.
+# Synonyms must not echo a question's distinctive wording from tests/data/retrieval_cases.yaml
+# (ADR 0020): an echo makes the quality floor measure the copy. These known echoes stay out.
 REMOVED_ECHOES = {
     "logos lost",
     "accounts that cancelled",

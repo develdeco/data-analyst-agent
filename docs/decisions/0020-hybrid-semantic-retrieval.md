@@ -40,7 +40,7 @@ warehouse, so retrieval misses become wrong or refused answers.
 (56 questions; 35 with expected metrics). Recall@k is the share of expected items in the top k
 distinct tables or metrics; MRR is over the first expected item found.
 
-Before tuning the YAML (descriptions and synonyms as first written):
+Before tuning the YAML descriptions and synonyms:
 
 | retriever | tables R@1 / R@5 / MRR | metrics R@1 / R@5 / MRR |
 |---|---|---|
@@ -48,7 +48,7 @@ Before tuning the YAML (descriptions and synonyms as first written):
 | hybrid(hash) | 0.711 / 0.955 / 0.863 | 0.595 / 0.900 / 0.739 |
 | hybrid(fastembed) | 0.747 / 1.000 / 0.890 | 0.695 / 0.971 / 0.814 |
 
-After adding synonyms and descriptions where retrieval missed (final state):
+With the current YAML (synonyms and descriptions added where retrieval missed):
 
 | retriever | tables R@1 / R@3 / R@5 / MRR | metrics R@1 / R@3 / R@5 / MRR |
 |---|---|---|
@@ -64,10 +64,10 @@ when the cache is empty, then falls back to keyword retrieval when offline.
 
 ## Consequences
 - The tuning loop is the eval: change YAML, rerun, read the misses (`--misses`). The case set
-  was written before tuning. Synonyms that were verbatim phrases of a test question (a first
-  tuning pass added some, plus a misleading "inactive accounts") were removed in review, but the
-  set is small and its authors also tuned the YAML: treat the numbers as a regression guard, not
-  an unbiased estimate.
+  was written before tuning. Synonyms that copy a test question's wording are kept out (a unit
+  test pins the known echoes), but common synonyms such as "run rate", "churn rate" and
+  "paying customers" also appear in test questions, the set is small, and the YAML was tuned
+  against it as well: treat the numbers as a regression guard, not an unbiased estimate.
 - Remaining misses are genuinely indirect ("average revenue per customer by plan" does not
   surface `plans`; "recurring revenue lost to downgrades" ranks `mrr_movements` below 5 with
   fastembed). Fixing them is a YAML/description job, not a retrieval-code job.
@@ -76,7 +76,7 @@ when the cache is empty, then falls back to keyword retrieval when offline.
 - Metric hits are never filtered by a score threshold: the tool always returns the closest k, and
   the agent judges relevance from the metric definitions.
 
-## Review follow-ups
+## Index invalidation and pruning
 - The hash model label includes a digest of the token pattern, stopword set and stemmer source
   (`text.normalisation_version`), so editing any of them re-embeds instead of leaving stale vectors.
 - Index pruning keeps the 4 most recently *used* fingerprints (`last_used_at`, refreshed on every

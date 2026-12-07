@@ -1,4 +1,4 @@
-"""LLM judge: versioned prompt, structured verdict, and the spot-check against hand labels.
+"""LLM judge: versioned prompt, structured verdict, and the spot-check against the labeled cases.
 
 The judge model comes from `settings.judge_model`; the call goes through the ChatModel
 `parse` seam, so tests script the verdict with `FakeChatModel`. The harness decides which
@@ -237,7 +237,7 @@ class LabeledCase(BaseModel):
     id: str
     note: str = ""  # why the labels are what they are (by construction)
     input: JudgeInput
-    labels: dict[str, bool]  # criterion -> hand label; only applicable criteria
+    labels: dict[str, bool]  # criterion -> label; only applicable criteria
 
 
 def load_labeled(path: Path = LABELED_PATH) -> list[LabeledCase]:

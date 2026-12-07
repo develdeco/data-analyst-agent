@@ -24,8 +24,8 @@ invariants: one active subscription per account at any date, exactly one event p
   before 2024-12-01; all other fact tables begin at 2024-12-01.
 - The America/New_York offset comes from the US DST rules in `_common.py`, not from a tz
   database, so generation does not depend on OS tz data. Tests check against `zoneinfo`.
-- `generator.generate` stays the public entry point and delegates to `_assemble.build_dataset`;
-  `generator.py` keeps `Dataset`, `TABLE_COLUMNS`, `LOAD_ORDER`, `SCALES`.
+- `generator.generate` is the public entry point and delegates to `_assemble.build_dataset`;
+  `generator.py` holds `Dataset`, `TABLE_COLUMNS`, `LOAD_ORDER`, `SCALES`.
 
 ## Consequences
 - Changes never happen on arbitrary dates: they cluster on anchor days (day 1-28), which is

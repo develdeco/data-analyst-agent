@@ -4,7 +4,7 @@ Status: accepted (2026-12-07)
 
 ## Context
 Live runs need an API key and cost money; the harness itself (comparison, gates, metrics,
-report, exit codes) must be proven before the first one, and it must keep being proven when
+report, exit codes) must be provable without one, and it must keep being proven when
 the agent graph changes.
 
 ## Decision

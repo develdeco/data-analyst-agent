@@ -66,8 +66,9 @@ Then:
 The organization, project, user and the key pair `pk-lf-demo` / `sk-lf-demo` are created by the
 `LANGFUSE_INIT_*` variables on first start. Everything in that file is a public demo value for
 local use only; do not expose these services to a network. To use another host port for the UI:
-`LANGFUSE_PORT=3100 docker compose -f ... up -d`. Without the second file, `docker compose up` is
-exactly as before and the app runs with the no-op tracer.
+`LANGFUSE_PORT=3100 docker compose -f ... up -d`. Without the second file, `docker compose up`
+starts the default stack, and the app runs with the no-op tracer unless `.env` sets the Langfuse
+keys.
 
 To run only Langfuse while the app runs on the host, start its two entry points and export the
 keys: `docker compose -f docker-compose.yml -f docker-compose.tracing.yml up -d langfuse-web

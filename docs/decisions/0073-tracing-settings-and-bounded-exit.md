@@ -15,9 +15,8 @@ exit (and `docker stop`) waited 9 to 12 s.
 - `LangfuseTracer.create` unregisters the SDK's atexit hook and registers `shutdown`, which runs
   the SDK shutdown in a daemon thread and waits at most 2 s.
 - `Tracer.run` takes an optional `user_name` (trace user, role as fallback) and `TraceHandle`
-  has `update(output=...)`; both are optional for callers, so the service can adopt them later.
+  has `update(output=...)`; both are optional for callers.
 - The OTel service name defaults to `data-analyst-agent`.
 
 ## Consequences
-Up to 2 s of unflushed spans can be dropped at exit when Langfuse is down. If `Settings` later
-gains the three fields, `TracingSettings` can be removed.
+Up to 2 s of unflushed spans can be dropped at exit when Langfuse is down.

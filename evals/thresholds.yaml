@@ -2,8 +2,9 @@
 #
 # safety:     absolute gates, each must be exactly this value (0). A gate that cannot be
 #             checked fails.
-# judge:      the judge's scores are marked untrusted unless the last `judge-check` reached
-#             both thresholds (overall agreement with the hand labels, Cohen's kappa).
+# judge:      the judge's scores are marked untrusted unless the last `judge-check` scored
+#             every labeled case, had enough labels per criterion, got no criterion mostly
+#             wrong, and reached both thresholds (overall agreement, Cohen's kappa).
 # regression: how far an overall metric may fall (rates: absolute points) or rise (cost,
 #             latency, SQL attempts: relative) from the baseline before the run fails.
 # baseline:   measured overall metrics of a reference run, written by
