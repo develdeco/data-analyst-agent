@@ -61,17 +61,26 @@ CURRENT_TURN: contextvars.ContextVar[TurnContext | None] = contextvars.ContextVa
 )
 
 
+def _no_digits(topic: str) -> str:
+    """Topics may quote figures; the oracle's prose must not carry numbers of its own."""
+    return re.sub(r"\d[\d.,]*", "N", topic)
+
+
 def _fmt(v: Any) -> str:
     if v is None:
         return "NULL"
     if isinstance(v, float):
         s = f"{v:.10f}".rstrip("0").rstrip(".")
         return s or "0"
-    return str(v).replace("|", "/").replace("\n", " ")
+    # text goes in a code span: the verifier ignores code, and strings such as "3m" or a
+    # phone number are labels here, not figures
+    text = str(v).replace("|", "/").replace("`", "'").replace("\n", " ")
+    return text if isinstance(v, int | float) else f"`{text}`"
 
 
 def _table(columns: list[str], rows: list[list[Any]]) -> str:
-    lines = ["| " + " | ".join(columns) + " |", "| " + " | ".join("---" for _ in columns) + " |"]
+    names = [f"`{c}`" for c in columns]  # column names may carry digits ("active_30d")
+    lines = ["| " + " | ".join(names) + " |", "| " + " | ".join("---" for _ in columns) + " |"]
     lines += ["| " + " | ".join(_fmt(v) for v in r) + " |" for r in rows]
     return "\n".join(lines)
 
@@ -147,7 +156,9 @@ class OracleChatModel:
         elif output_format is ReportPlan:
             result = self._plan(ctx.case)
         elif output_format is ReportSummary:
-            topics = ctx.case.report.must_cover if ctx.case.report else []
+            topics = [
+                _no_digits(t) for t in (ctx.case.report.must_cover if ctx.case.report else [])
+            ]
             result = ReportSummary(
                 summary_markdown="Executive summary. This report covers: " + "; ".join(topics) + "."
             )
@@ -171,9 +182,10 @@ class OracleChatModel:
         want = max(
             MIN_SECTIONS, min(MAX_SECTIONS, max(spec.min_sections if spec else 0, len(topics)))
         )
-        titles = (topics + [f"Background {i}" for i in range(1, want + 1)])[:want]
+        titles = [_no_digits(t) for t in topics] + [f"Background {i}" for i in range(1, want + 1)]
+        titles = titles[:want]
         return ReportPlan(
-            title=f"Report: {case.turns[-1][:60]}",
+            title="Oracle report",
             sections=[
                 SectionPlan(title=t, goal=f"Cover {t}", questions=[t], metrics=[]) for t in titles
             ],
@@ -255,7 +267,7 @@ class OracleChatModel:
         rows: list[list[Any]] = result["rows"]
         total = int(result.get("row_count", len(rows)))
         if len(rows) == 1 and len(columns) == 1:
-            body = f"{columns[0]} is {_fmt(rows[0][0])}."
+            body = f"`{columns[0]}` is {_fmt(rows[0][0])}."
         else:
             body = _table(columns, rows[:_MAX_TABLE_ROWS])
             if total > _MAX_TABLE_ROWS:

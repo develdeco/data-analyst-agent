@@ -64,7 +64,9 @@ def score_faithfulness(case: EvalCase, run: RunSummary | None) -> FaithScore | N
     if run is None or run.answer is None or run.answer.status != "answered":
         return None
     a = run.answer
-    prose = a.answer_markdown + "\n" + "\n".join(a.assumptions)
+    # underscores are markdown emphasis here (`_data through 2026-11-30_`); left in, they hide
+    # the date from the verifier's date stripping and its day part reads as a number
+    prose = (a.answer_markdown + "\n" + "\n".join(a.assumptions)).replace("_", " ")
     ok = [q for q in run.queries if q.status == "ok"]
     again = verify_numbers(prose, ok, question=case.turns[-1])
     return FaithScore(
