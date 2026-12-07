@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from analyst.agent.llm import ModelCredentialsError
 from analyst.domain import ROLE_DESCRIPTIONS, Role, RunSummary
 from analyst.semantic.models import AmbiguousTerm, SemanticLayer
 
@@ -188,6 +189,8 @@ def step_budget_reply(steps: int) -> str:
 
 
 def model_failure_reply(exc: Exception) -> str:
+    if isinstance(exc, ModelCredentialsError):
+        return f"The model request failed: {exc}."
     return f"The model request failed ({exc.__class__.__name__}). Please try again."
 
 

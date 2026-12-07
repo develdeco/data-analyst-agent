@@ -37,7 +37,7 @@ from analyst.agent.graph import (
 from analyst.agent.graph import (
     tools as tools_node,
 )
-from analyst.agent.llm import ChatModel
+from analyst.agent.llm import ChatModel, model_error_reason
 from analyst.agent.pricing import message_usage
 from analyst.agent.prompts import NO_ANSWER_REPLY, recursion_reply
 from analyst.agent.tools import ToolRunner
@@ -219,7 +219,7 @@ async def plan_report(deps: ReportDeps) -> tuple[ReportPlan | None, str]:
                 span.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}")
                 if plan is not None and len(plan.sections) >= MIN_SECTIONS:
                     break  # the corrective retry failed: keep the first plan, trimmed
-                return None, f"the model request failed ({exc.__class__.__name__})"
+                return None, f"the model request failed ({model_error_reason(exc)})"
             usage = message_usage(msg, PLAN_PURPOSE, requested_model=s.agent_model)
             deps.plan_usage.append(usage)
             span.update(
@@ -368,7 +368,7 @@ async def run_section(deps: ReportDeps, plan: ReportPlan, index: int) -> Section
             log.exception("report section %s failed", index + 1)
             span.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}")
             answer = Answer(
-                status="error", answer_markdown=section_run_failure(exc.__class__.__name__)
+                status="error", answer_markdown=section_run_failure(model_error_reason(exc))
             )
         outcome = _outcome(index, section.title, answer, runner, sdeps.usage)
         span.update(output={"status": outcome.status, "queries": len(outcome.queries)})

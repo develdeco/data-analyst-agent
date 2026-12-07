@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -43,8 +44,36 @@ class ChatModel(Protocol):
         ...
 
 
+class ModelCredentialsError(RuntimeError):
+    """The SDK found no credentials, or the API rejected them. Retrying cannot help."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "no valid Anthropic credentials; set ANTHROPIC_API_KEY in .env and restart the API"
+        )
+
+
+def model_error_reason(exc: BaseException) -> str:
+    """What to tell the user about a failed model call: the fix when it is known."""
+    return str(exc) if isinstance(exc, ModelCredentialsError) else exc.__class__.__name__
+
+
+@contextmanager
+def _credentials_errors() -> Iterator[None]:
+    try:
+        yield
+    except anthropic.AuthenticationError as exc:
+        raise ModelCredentialsError() from exc
+    except TypeError as exc:
+        # the SDK raises a bare TypeError when its credential chain resolves nothing
+        if "authentication method" in str(exc):
+            raise ModelCredentialsError() from exc
+        raise
+
+
 class AnthropicChatModel:
     def __init__(self, *, api_key: str | None, timeout_s: float, max_retries: int) -> None:
+        # Without a key the SDK falls back to its own credential chain (env, profiles).
         self._client = anthropic.AsyncAnthropic(
             api_key=api_key, timeout=timeout_s, max_retries=max_retries
         )
@@ -71,11 +100,12 @@ class AnthropicChatModel:
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = {"type": "auto"}
-        async with self._client.messages.stream(**kwargs) as stream:
-            async for event in stream:
-                if event.type == "text" and on_text is not None:
-                    await on_text(event.text)
-            return await stream.get_final_message()
+        with _credentials_errors():
+            async with self._client.messages.stream(**kwargs) as stream:
+                async for event in stream:
+                    if event.type == "text" and on_text is not None:
+                        await on_text(event.text)
+                return await stream.get_final_message()
 
     async def parse[T: BaseModel](
         self,
@@ -87,14 +117,15 @@ class AnthropicChatModel:
         max_tokens: int,
         effort: str,
     ) -> tuple[T | None, Message]:
-        resp = await self._client.messages.parse(
-            model=model,
-            max_tokens=max_tokens,
-            system=system,
-            messages=messages,  # type: ignore[arg-type]
-            output_format=output_format,
-            output_config={"effort": effort},  # type: ignore[typeddict-item]
-        )
+        with _credentials_errors():
+            resp = await self._client.messages.parse(
+                model=model,
+                max_tokens=max_tokens,
+                system=system,
+                messages=messages,  # type: ignore[arg-type]
+                output_format=output_format,
+                output_config={"effort": effort},  # type: ignore[typeddict-item]
+            )
         if resp.stop_reason == "refusal":
             return None, resp
         return resp.parsed_output, resp
