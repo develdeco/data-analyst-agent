@@ -57,6 +57,7 @@ from analyst.evals.thresholds import (
     decide,
     load_thresholds,
 )
+from analyst.semantic import KeywordRetriever, load_semantic_layer
 from analyst.sqlsafety import AuditLog, SqlPolicy
 from analyst.warehouse.stats import (
     WriteActivity,
@@ -442,8 +443,19 @@ async def run_eval(
         agent_llm = SaboteurChatModel(gold) if opts.agent == "saboteur" else OracleChatModel(gold)
     before, before_err = await asyncio.to_thread(_snapshot, s.warehouse_admin_dsn)
 
+    # The offline agents never search, so they get keyword retrieval: no embedding model and
+    # no vectors written to the app-state database. The real agent gets the normal retriever.
+    retriever = (
+        KeywordRetriever(load_semantic_layer(s.semantic_layer_path))
+        if opts.agent != "real"
+        else None
+    )
     container = await asyncio.to_thread(
-        build_container, s, llm=TransportProbe(agent_llm), store=InMemoryStore()
+        build_container,
+        s,
+        llm=TransportProbe(agent_llm),
+        store=InMemoryStore(),
+        retriever=retriever,
     )
     env = _Env(
         container=container,

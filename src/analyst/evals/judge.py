@@ -312,7 +312,7 @@ async def run_judge_check(
 
 def save_check(check: JudgeCheck, path: Path = LAST_CHECK_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(check.model_dump_json(indent=2), encoding="utf-8")
+    path.write_text(check.model_dump_json(indent=2), encoding="utf-8", newline="\n")
 
 
 def load_check(path: Path = LAST_CHECK_PATH) -> JudgeCheck | None:

@@ -1,9 +1,9 @@
 # Targets run on the host with uv (Python 3.12) against the compose databases.
 # Windows without make: run the commands after each target by hand (see README).
-.PHONY: help up down dev seed test test-unit eval lint typecheck web check
+.PHONY: help up down dev seed test test-unit eval eval-oracle judge-check lint typecheck web check
 
 help:
-	@echo "up | down | dev | seed | test | test-unit | eval | lint | typecheck | web | check"
+	@echo "up | down | dev | seed | test | test-unit | eval | eval-oracle | judge-check | lint | typecheck | web | check"
 
 up:            ## build and start everything (databases, seed, api + web on :8000)
 	docker compose up -d --build
@@ -29,6 +29,12 @@ test-unit:
 
 eval:          ## full eval suite against the seeded compose warehouse (needs ANTHROPIC_API_KEY)
 	uv run python -m analyst.evals run
+
+eval-oracle:   ## offline harness check: the oracle agent answers from gold SQL (no API key)
+	uv run python -m analyst.evals run --agent oracle --no-judge
+
+judge-check:   ## agreement of the LLM judge with the 15 hand-labeled cases (needs ANTHROPIC_API_KEY)
+	uv run python -m analyst.evals judge-check
 
 lint:
 	uv run ruff check .

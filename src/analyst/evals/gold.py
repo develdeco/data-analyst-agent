@@ -134,5 +134,6 @@ def compute_gold(
         cache_file.write_text(
             json.dumps({"version": dataset_version, "digest": digest, "entries": entries}),
             encoding="utf-8",
+            newline="\n",
         )
     return out

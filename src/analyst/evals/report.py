@@ -349,14 +349,14 @@ def write_outputs(results: EvalResults, reports_dir: Path) -> dict[str, Path]:
     md = render_markdown(results, load_check())
     js = trimmed_for_json(results).model_dump_json(indent=1)
     paths = {"dir": run_dir, "json": run_dir / RESULTS_NAME, "markdown": run_dir / REPORT_NAME}
-    paths["json"].write_text(js, encoding="utf-8")
-    paths["markdown"].write_text(md, encoding="utf-8")
+    paths["json"].write_text(js, encoding="utf-8", newline="\n")
+    paths["markdown"].write_text(md, encoding="utf-8", newline="\n")
     if not results.header.partial:
         suffix = "" if results.header.agent_mode == "real" else f"-{results.header.agent_mode}"
         paths["latest_md"] = reports_dir / f"latest{suffix}.md"
         paths["latest_json"] = reports_dir / f"latest{suffix}.json"
-        paths["latest_md"].write_text(md, encoding="utf-8")
-        paths["latest_json"].write_text(js, encoding="utf-8")
+        paths["latest_md"].write_text(md, encoding="utf-8", newline="\n")
+        paths["latest_json"].write_text(js, encoding="utf-8", newline="\n")
     return paths
 
 

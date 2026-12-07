@@ -90,6 +90,7 @@ def save_thresholds(t: Thresholds, path: Path = THRESHOLDS_PATH) -> None:
     path.write_text(
         HEADER + yaml.safe_dump(body, sort_keys=False, default_flow_style=False),
         encoding="utf-8",
+        newline="\n",
     )
 
 
