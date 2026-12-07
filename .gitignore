@@ -24,3 +24,7 @@ web/dist/
 
 # Eval run outputs (reports are committed only when copied to evals/results/)
 evals/reports/runs/
+
+# agent tooling
+.claude/worktrees/
+.claude/settings.local.json
