@@ -59,7 +59,7 @@ services:
     image: docker.io/langfuse/langfuse:3.227.1
     restart: unless-stopped
     depends_on: *langfuse-depends
-    ports: ["${LANGFUSE_PORT:-3000}:3000"]
+    ports: ["127.0.0.1:${LANGFUSE_PORT:-3000}:3000"]
     environment:
       <<: *langfuse-env
       NEXTAUTH_SECRET: demo-nextauth-secret-not-a-secret
