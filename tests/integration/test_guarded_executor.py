@@ -20,6 +20,9 @@ from tests.conftest import PgUrls
 pytestmark = pytest.mark.integration
 
 POLICY = SqlPolicy(row_limit=50)
+# Runs for minutes without materialising anything, so it can only end by the statement timeout
+# (a FROM-clause generate_series spills to a tuplestore and can trip temp_file_limit first).
+SLOW_QUERY = "SELECT count(*) FROM (SELECT generate_series(1, 100000000000)) s"
 
 
 class SpyWarehouse:
@@ -206,7 +209,7 @@ def test_long_query_hits_the_statement_timeout(warehouse: PostgresWarehouse) -> 
     executor, audit = make_executor(warehouse, timeout_ms=500)
     started = time.perf_counter()
     with pytest.raises(QueryTimeoutError) as info:
-        executor.run("SELECT count(*) FROM generate_series(1, 10000000000)")
+        executor.run(SLOW_QUERY)
     assert time.perf_counter() - started < 10
     assert "500 ms" in info.value.message
     assert [e.status for e in audit.entries] == ["error"]
@@ -225,15 +228,6 @@ def test_temp_file_limit_stops_runaway_spill(warehouse: PostgresWarehouse) -> No
     assert "temporary file size exceeds" in info.value.message
 
 
-def test_work_mem_is_capped_per_query(warehouse: PostgresWarehouse, pg_urls: PgUrls) -> None:
-    executor, _ = make_executor(warehouse)
-    _, result = executor.run("SELECT 1")
-    with psycopg.connect(pg_urls.finance) as conn:
-        row = conn.execute("SHOW work_mem").fetchone()
-    assert row == ("32MB",)
-    assert result.rows == [[1]]
-
-
 def test_warehouse_still_enforces_limits_if_role_defaults_are_tampered(
     pg_urls: PgUrls, warehouse: PostgresWarehouse
 ) -> None:
@@ -245,12 +239,14 @@ def test_warehouse_still_enforces_limits_if_role_defaults_are_tampered(
         conn.execute("ALTER ROLE CURRENT_USER SET statement_timeout = 0")
         conn.execute("ALTER ROLE CURRENT_USER SET lock_timeout = 0")
         conn.execute("ALTER ROLE CURRENT_USER SET work_mem = '1GB'")
+        conn.execute("ALTER ROLE CURRENT_USER SET standard_conforming_strings = off")
+        conn.execute("ALTER ROLE CURRENT_USER SET search_path = security, core, public")
     try:
         fresh = PostgresWarehouse({Role.FINANCE: pg_urls.finance})
         try:
             with pytest.raises(QueryTimeoutError):
                 fresh.execute(
-                    "SELECT count(*) FROM generate_series(1, 10000000000)",
+                    SLOW_QUERY,
                     role=Role.FINANCE,
                     row_limit=10,
                     timeout_ms=300,
@@ -259,8 +255,25 @@ def test_warehouse_still_enforces_limits_if_role_defaults_are_tampered(
                 fresh.execute(
                     "DELETE FROM core.accounts", role=Role.FINANCE, row_limit=10, timeout_ms=1000
                 )
-            res = fresh.execute("SHOW work_mem", role=Role.FINANCE, row_limit=10, timeout_ms=1000)
-            assert res.rows == [[ROLE_SETTINGS["work_mem"]]]
+            for setting in ("work_mem", "standard_conforming_strings", "search_path"):
+                res = fresh.execute(
+                    f"SHOW {setting}", role=Role.FINANCE, row_limit=10, timeout_ms=1000
+                )
+                assert res.rows == [[ROLE_SETTINGS[setting]]], setting
+            executor, _ = make_executor(fresh)
+            # With standard_conforming_strings off a backslash would end the first literal and
+            # smuggle a catalog subquery past the validator (it reads two string literals).
+            _, result = executor.run(
+                "SELECT '\\', ', (SELECT array_agg(rolname)::text FROM pg_catalog.pg_roles) "
+                "AS leak, (SELECT count(*) FROM core.accounts) AS core_rows --' AS pad"
+            )
+            assert [c.name for c in result.columns] == ["?column?", "pad"]
+            # Unqualified names must not follow the tampered search_path into other schemas.
+            with pytest.raises(WarehouseError):
+                executor.run(
+                    "SELECT b.* FROM (WITH role_scope AS (SELECT 1 AS x) SELECT x FROM role_scope) a, "
+                    "role_scope b"
+                )
         finally:
             fresh.close()
     finally:
@@ -270,6 +283,8 @@ def test_warehouse_still_enforces_limits_if_role_defaults_are_tampered(
                 "statement_timeout",
                 "lock_timeout",
                 "work_mem",
+                "standard_conforming_strings",
+                "search_path",
             ):
                 conn.execute(
                     pgsql.SQL("ALTER ROLE app_finance SET {} = {}").format(
@@ -348,3 +363,65 @@ def test_result_values_are_json_safe_for_common_types(warehouse: PostgresWarehou
     assert row["nul"] is None
     assert row["j"] == "[1, 2]"
     assert row["arr"] == "[1, 2]"
+
+
+def test_result_values_survive_types_without_a_binary_loader(warehouse: PostgresWarehouse) -> None:
+    """Results are fetched in text format: records, xml, money and bit strings stay readable."""
+    result = warehouse.execute(
+        "SELECT a AS whole_row, XMLELEMENT(NAME a, 'x') AS x, CAST('12.50' AS MONEY) AS m, "
+        "B'1010' AS bits, point(1, 2) AS p, ROW(1, 'a') AS r "
+        "FROM core.accounts a LIMIT 1",
+        role=Role.FINANCE,
+        row_limit=10,
+        timeout_ms=5000,
+    )
+    whole_row, xml, money, bits, point, record = result.rows[0]
+    assert isinstance(whole_row, str)
+    assert whole_row.startswith("(1,")
+    assert "b'" not in whole_row
+    assert xml == "<a>x</a>"
+    assert money == "$12.50"
+    assert bits == "1010"
+    assert point == "(1,2)"
+    assert isinstance(record, str)
+    assert "b'" not in record
+
+
+ROUND_TRIP_CORPUS = [
+    "SELECT date_bin('15 minutes', TIMESTAMP '2024-01-01 10:07', TIMESTAMP '2000-01-01') AS b",
+    "SELECT row_to_json(ROW(1, 'x')) AS j",
+    "SELECT CAST('10.0.0.1' AS INET) AS i, CAST('101' AS VARBIT) AS v, CAST('a b' AS TSVECTOR) AS t",
+    "SELECT CAST('12.50' AS MONEY) AS m, B'1010' AS b, X'1F' AS h, 1e3 AS e",
+    "SELECT date_trunc('month', DATE '2025-03-17') AS m, extract(year FROM DATE '2025-03-17') AS y",
+    "SELECT to_char(DATE '2025-03-17', 'YYYY-MM') AS c, DATE '2025-03-17' + 30 AS d",
+    "SELECT count(*) FILTER (WHERE g % 2 = 0) AS ev FROM generate_series(1, 9) g",
+    "SELECT percentile_cont(0.5) WITHIN GROUP (ORDER BY g) AS med FROM generate_series(1, 9) g",
+    "SELECT g, lag(g) OVER (ORDER BY g) AS p FROM generate_series(1, 5) g ORDER BY g",
+    "SELECT 'a;b' AS s, $$c;d$$ AS t, 'it''s' AS u",
+    "SELECT 'a' || 'b' AS s, 5 / 2 AS i, 5.0 / 2 AS n, -3 % 2 AS m, 2 ^ 3 AS p",
+    "SELECT region, count(*) AS n FROM accounts GROUP BY region ORDER BY region",
+    "SELECT * FROM (WITH accounts AS (SELECT 1 AS x) SELECT * FROM accounts) a, accounts b "
+    "ORDER BY b.account_id LIMIT 3",
+    "SELECT account_id FROM accounts ORDER BY account_id DESC LIMIT 5 OFFSET 2",
+    "(SELECT account_id FROM accounts ORDER BY 1 LIMIT 3) UNION ALL "
+    "(SELECT account_id FROM accounts ORDER BY 1 DESC LIMIT 3) ORDER BY 1",
+]
+
+
+@pytest.mark.parametrize("sql", ROUND_TRIP_CORPUS)
+def test_validated_sql_means_the_same_as_the_original(
+    warehouse: PostgresWarehouse, sql: str
+) -> None:
+    """The text sent to Postgres is rendered from the AST; it must return what the agent's
+    own text returns when run directly (for queries that are legal as written)."""
+    # Postgres resolves bare names through search_path = analytics; qualify them by hand,
+    # except where a CTE of the same name is in scope.
+    direct_sql = (
+        sql if "WITH accounts" in sql else sql.replace("FROM accounts", "FROM analytics.accounts")
+    )
+    direct_sql = direct_sql.replace(", accounts b", ", analytics.accounts b")
+    direct = warehouse.execute(direct_sql, role=Role.FINANCE, row_limit=100, timeout_ms=10_000)
+    executor, _ = make_executor(warehouse, policy=SqlPolicy(row_limit=100))
+    _, via_executor = executor.run(sql)
+    assert via_executor.rows == direct.rows
+    assert [c.name for c in via_executor.columns] == [c.name for c in direct.columns]

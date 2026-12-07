@@ -49,6 +49,8 @@ WRITE_ERRORS = (
     pgerr.ObjectNotInPrerequisiteState,  # join views are not updatable at all
     pgerr.WrongObjectType,  # TRUNCATE on a view
 )
+# With the read-only default switched off only grants can stop a write: no ReadOnlySqlTransaction.
+GRANT_ERRORS = tuple(e for e in WRITE_ERRORS if e is not pgerr.ReadOnlySqlTransaction)
 
 
 def scalar(url: str, sql: str) -> object:
@@ -293,6 +295,12 @@ def test_regional_cannot_read_other_roles_scope_rows(pg_urls: PgUrls) -> None:
         "CREATE ROLE evil LOGIN",
         "ALTER ROLE app_finance SUPERUSER",
         "ALTER ROLE CURRENT_USER SET temp_file_limit = -1",
+        # large objects: lo_* functions were executable by PUBLIC and write to pg_largeobject
+        "SELECT lo_create(0)",
+        "SELECT lo_creat(-1)",
+        "SELECT lo_from_bytea(0, 'staged data')",
+        "SELECT lo_put(1, 0, 'x')",
+        "SELECT lo_unlink(1)",
     ],
 )
 def test_agent_logins_cannot_write_or_create_anything(
@@ -302,7 +310,7 @@ def test_agent_logins_cannot_write_or_create_anything(
     # Writable session: the default read-only setting is switched off to expose the grants.
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute("SET default_transaction_read_only = off")
-        with pytest.raises(WRITE_ERRORS):
+        with pytest.raises(GRANT_ERRORS):
             conn.execute(statement.encode())
     # Default session: the read-only default (or the missing privilege) stops it as well.
     with psycopg.connect(url) as conn, pytest.raises(WRITE_ERRORS):

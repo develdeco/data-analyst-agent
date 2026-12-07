@@ -15,8 +15,12 @@ variants, extension functions, user-defined functions) is allowed.
   schema in the executed SQL (`FROM accounts` becomes `FROM analytics.accounts`), so
   resolution no longer depends on `search_path`. Any relation named `pg_*`, a schema named
   `pg_*` or `information_schema`, a cross-database name, or a CTE named `pg_*` is rejected
-  (all `pg_catalog` relations start with `pg_`, which also closes shadowing tricks such as
-  an out-of-scope CTE name).
+  (all `pg_catalog` relations start with `pg_`). CTE references are resolved per scope the
+  way Postgres does: a WITH is visible in the query it is attached to, a CTE sees only the
+  ones before it (itself only with RECURSIVE), and names compare as Postgres folds them
+  (unquoted lower-cased, quoted exact). A same-named CTE in a sibling or inner query, or
+  `WITH "Accounts"` against an unquoted `accounts`, therefore does not hide a real table:
+  it is qualified and checked like any other.
 - Functions: allow-list, not deny-list. sqlglot types a closed set of builtin functions
   (aggregates, `date_trunc`, `extract`, `percentile_cont`, `coalesce`, ...); those are
   allowed, minus a short name deny-list and the prefixes `pg_`, `lo_`, `txid_`, `dblink`,
@@ -37,7 +41,14 @@ variants, extension functions, user-defined functions) is allowed.
   `LIMIT ALL`, `LIMIT NULL` and no limit become `LIMIT row_limit + 1`. Limits whose value is
   not a literal (`LIMIT (SELECT ..)`, `FETCH .. WITH TIES`) keep their meaning and are bounded
   by an outer `SELECT * FROM (...) AS _bounded LIMIT row_limit + 1`. Set operations get the
-  limit on the whole operation. A parenthesised root with its own LIMIT/ORDER BY is rejected.
+  limit on the whole operation. A parenthesised root is unwrapped one level at a time; any level that
+  carries its own LIMIT/OFFSET/ORDER BY/locks/WITH is rejected, so no clause is dropped.
+- sqlglot renders some Postgres 16 syntax with a different meaning, so it is rejected:
+  `0x`/`0o`/`0b`/underscore integer literals (rendered as bit strings or `0 AS o17`) and
+  `date_bin` with a bare-string origin (rendered unquoted). `ROW(...)` is allowed. Types
+  sqlglot cannot type are accepted only from a short list of builtin names
+  (`BUILTIN_TYPE_NAMES`); other user-defined or qualified types are rejected. An integration
+  test runs a corpus of queries both directly and through the validator and compares rows.
 
 ## Consequences
 - The agent sees a clear error for catalog access and for unlisted functions; adding a

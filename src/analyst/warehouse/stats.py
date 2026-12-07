@@ -5,9 +5,16 @@
 must produce an empty diff. Only inserts, updates and deletes are counted (reads move
 other counters, which are deliberately ignored).
 
-Postgres flushes a backend's statistics when it goes idle or disconnects, so take the
-"after" snapshot once the agent's connections have had a moment to go idle. The snapshot
-opens a fresh connection and clears its own cached statistics first.
+Contract: close the agent's warehouse (`PostgresWarehouse.close()`) before the "after"
+snapshot. A backend flushes its statistics when it disconnects; while it stays connected it
+flushes at most once per second and, after a recent flush, only when the 10 s idle timer
+fires, so a write can be invisible for 10 s or more on a live connection. Waiting "about a
+second" is not enough. The snapshot opens a fresh connection and clears its own cached
+statistics first.
+
+The gate sees writes to user tables only. Catalog writes (large objects, default ACLs) do
+not appear in `pg_stat_user_tables`; the role layer (no EXECUTE on write-capable lo_*
+functions) and the read-only transaction are what stop those.
 """
 
 from __future__ import annotations

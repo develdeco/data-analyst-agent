@@ -17,14 +17,27 @@ does not depend on the one above it.
   change persists. No grant can prevent it, and event triggers do not fire for roles.
   Therefore `PostgresWarehouse` does not trust role defaults: each query runs in
   `SET TRANSACTION READ ONLY` with `SET LOCAL` statement timeout, lock timeout, idle
-  timeout and work_mem. An integration test tampers with the role defaults and shows the
+  timeout and work_mem. Settings that change how the server reads the validated text are
+  pinned the same way: `search_path`, `standard_conforming_strings = on` and
+  `backslash_quote = off`. With `standard_conforming_strings = off` a backslash would end a
+  string for Postgres but not for sqlglot, hiding a catalog subquery inside a "literal"
+  (the same desync that makes the validator reject `E'..'`). An integration test tampers with the role defaults and shows the
   warehouse still times out, still refuses writes and still caps work_mem. The tampering
   statement itself is unreachable through the validator (ALTER and SET are rejected).
-- The warehouse sends the SQL with psycopg `binary=True`. That forces the extended query
-  protocol, which the server restricts to one statement, so "SELECT 1; DELETE ..." fails at
-  the server even if the validator were bypassed. Results use binary format; the loaders
-  psycopg has for common analytics types return the same Python values as text format
-  (covered by a type test).
+- The warehouse sends the SQL inside a psycopg pipeline. Pipeline mode always uses the
+  extended query protocol, which the server restricts to one statement, so
+  "SELECT 1; DELETE ..." fails at the server even if the validator were bypassed. Results
+  stay in text format (binary format has no loader for records, xml, money, bit strings and
+  more, and returned raw bytes for them); a type test covers those.
+- Role layer: `lo_create`, `lo_from_bytea` and the other write-capable server-side
+  large-object functions are executable by PUBLIC and write to `pg_largeobject`;
+  `040_security.sql` revokes them, so the SELECT-only role holds without the read-only
+  transaction. An agent login can still run `ALTER DEFAULT PRIVILEGES` (it only affects
+  objects that login itself creates, and it can create none).
+- Write-activity gate (`warehouse.stats`): it reads `pg_stat_user_tables`, so it sees user
+  table writes only, not catalog writes. A live backend flushes statistics at most once a
+  second and, after a flush, only when a 10 s idle timer fires; a disconnect always flushes.
+  Contract: close the agent's warehouse pools before the "after" snapshot.
 - `GuardedExecutor` audits every attempt: validator rejections are recorded with status
   `rejected`, the raw text and `executed=False`; executed statements record `ok` or `error`
   (any exception type). Only `ValidatedQuery.sql` is ever sent to the warehouse.

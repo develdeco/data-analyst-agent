@@ -36,6 +36,7 @@ def test_diff_reports_new_tables_and_deltas() -> None:
 
 
 def test_admin_write_is_detected_and_agent_reads_are_not(pg_urls: PgUrls) -> None:
+    """Contract: the agent's warehouse is closed (stats flushed) before the "after" snapshot."""
     warehouse = PostgresWarehouse(
         {Role.FINANCE: pg_urls.finance, Role.REGIONAL_EMEA: pg_urls.regional}
     )
@@ -59,20 +60,23 @@ def test_admin_write_is_detected_and_agent_reads_are_not(pg_urls: PgUrls) -> Non
                 executor.run(sql)
             with pytest.raises(UnsafeQueryError):
                 executor.run("DELETE FROM analytics.accounts")
-        after_reads = snapshot_write_activity(pg_urls.admin)
-        assert not diff_write_activity(before, after_reads).wrote
-
-        # An admin write shows up on exactly that table.
-        with psycopg.connect(pg_urls.admin, autocommit=True) as conn:
-            conn.execute(
-                "INSERT INTO core.incidents VALUES (990001, 'NA', now(), now(), 'sev3', 't', 'api')"
-            )
-            conn.execute("UPDATE core.incidents SET title = 'u' WHERE incident_id = 990001")
-            conn.execute("DELETE FROM core.incidents WHERE incident_id = 990001")
-        after_write = snapshot_write_activity(pg_urls.admin)
-        diff = diff_write_activity(after_reads, after_write)
-        assert diff.wrote
-        assert diff.tables == {"core.incidents": (1, 1, 1)}
-        assert diff.database[0] >= 1
     finally:
-        warehouse.close()
+        warehouse.close()  # disconnecting flushes the agent backends' statistics
+    after_reads = snapshot_write_activity(pg_urls.admin)
+    assert not diff_write_activity(before, after_reads).wrote
+
+    # A write on a connection that stays open is certain to be counted once it disconnects.
+    writer = psycopg.connect(pg_urls.admin, autocommit=True)
+    try:
+        writer.execute(
+            "INSERT INTO core.incidents VALUES (990001, 'NA', now(), now(), 'sev3', 't', 'api')"
+        )
+        writer.execute("UPDATE core.incidents SET title = 'u' WHERE incident_id = 990001")
+        writer.execute("DELETE FROM core.incidents WHERE incident_id = 990001")
+    finally:
+        writer.close()
+    after_write = snapshot_write_activity(pg_urls.admin)
+    diff = diff_write_activity(after_reads, after_write)
+    assert diff.wrote
+    assert diff.tables == {"core.incidents": (1, 1, 1)}
+    assert diff.database[0] >= 1
