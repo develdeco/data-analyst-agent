@@ -17,13 +17,14 @@ from tests.support.demo_model import (
 )
 
 
-def service() -> AnalystService:
+def service(region_rows: list[list[object]] | None = None) -> AnalystService:
     wh = FakeWarehouse()
     wh.add(
         "generate_series", ["month_end", "mrr_usd"], [["2025-12-31", 3000.5], ["2026-11-30", 4500]]
     )
     wh.add("group by a.segment", ["segment", "active_accounts"], [["smb", 180], ["enterprise", 32]])
-    wh.add("coalesce(a.region", ["region", "active_accounts"], [["NA", 511], ["EMEA", 300]])
+    regions = region_rows or [["NA", 511], ["EMEA", 300]]
+    wh.add("coalesce(a.region", ["region", "active_accounts"], regions)
     settings = Settings(_env_file=None, anthropic_api_key=None)  # type: ignore[call-arg]
     layer = load_semantic_layer(settings.semantic_layer_path)
     return AnalystService(
@@ -55,6 +56,14 @@ async def test_question_runs_a_query_draws_a_chart_and_verifies() -> None:
     assert summary.answer.verification.numbers_checked == 2
     assert [c.chart_id for c in summary.charts] == ["c1"]
     assert any(isinstance(e, ChartReady) for e in events)
+
+
+async def test_a_single_visible_region_is_not_called_the_largest() -> None:
+    svc = service(region_rows=[["EMEA", 300]])
+    summary, _ = await svc.run_ask(question="Accounts by region", role=Role.REGIONAL_EMEA)
+    assert summary.answer is not None
+    assert summary.answer.answer_markdown.startswith("Only **EMEA** is visible to this role")
+    assert summary.answer.verification.ok
 
 
 async def test_bare_revenue_asks_and_the_choice_continues_the_thread() -> None:

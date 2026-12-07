@@ -40,6 +40,7 @@ class Plan:
     spec: dict[str, Any]
     lead: str  # sentence template: {top} first label, {n} first value, {last} last value
     unit: str = ""
+    only: str = ""  # template when the role sees a single row, so no ranking is implied
 
 
 def _bar(x: str, y: str) -> dict[str, Any]:
@@ -109,6 +110,7 @@ PLANS: dict[str, Plan] = {
         "Active accounts by region",
         _bar("region", "active_accounts"),
         "**{top}** has the most active accounts: **{n:,}**.",
+        only="Only **{top}** is visible to this role, with **{n:,}** active accounts.",
     ),
     "industry": Plan(
         "industry",
@@ -260,7 +262,8 @@ def _render(plan: Plan, rows: list[list[Any]]) -> str:
         return round(float(v))
 
     first, last = rows[0], rows[-1]
-    return plan.lead.format(top=first[0], n=num(first[1]), last=num(last[1]))
+    template = plan.only if len(rows) == 1 and plan.only else plan.lead
+    return template.format(top=first[0], n=num(first[1]), last=num(last[1]))
 
 
 def _submit(status: str, markdown: str, qid: str, charts: list[str], assumptions: list[str]) -> Any:
