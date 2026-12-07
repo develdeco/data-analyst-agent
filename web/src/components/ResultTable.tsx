@@ -1,5 +1,5 @@
 import type { QueryRecord } from "../api/types";
-import { formatCell, formatInt } from "../lib/format";
+import { columnFormatter, formatInt } from "../lib/format";
 
 const MAX_RENDERED_ROWS = 200;
 
@@ -8,6 +8,12 @@ export function ResultTable({ query }: { query: QueryRecord }) {
   const shown = query.rows.slice(0, MAX_RENDERED_ROWS);
   const total = Math.max(query.row_count, query.rows.length);
   const numeric = query.columns.map((_, i) => isNumberColumn(query, i));
+  const formatters = query.columns.map((c, i) =>
+    columnFormatter(
+      shown.map((row) => row[i] ?? null),
+      c.name,
+    ),
+  );
   const partial = query.truncated || shown.length < total;
   return (
     <div className="result">
@@ -32,7 +38,7 @@ export function ResultTable({ query }: { query: QueryRecord }) {
                       (numeric[i] ? "num " : "") + (cell === null ? "null" : "")
                     }
                   >
-                    {formatCell(cell, query.columns[i]?.name ?? "")}
+                    {formatters[i]?.(cell) ?? ""}
                   </td>
                 ))}
               </tr>

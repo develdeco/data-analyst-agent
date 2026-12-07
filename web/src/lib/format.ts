@@ -18,6 +18,29 @@ export function formatCell(value: Cell, column: string): string {
   return value;
 }
 
+/**
+ * One formatter per result column, so a column reads consistently ("3,109,377.50" above
+ * "3,250,330.00", not "3,109,377.5" above "3,250,330"). Columns holding values below 1
+ * (ratios, shares) keep per-value precision so their digits survive.
+ */
+export function columnFormatter(values: Cell[], column: string): (value: Cell) => string {
+  const nums = values.filter((v): v is number => typeof v === "number");
+  if (isIdColumn(column) || nums.length === 0 || nums.some((v) => v !== 0 && Math.abs(v) < 1)) {
+    return (v) => formatCell(v, column);
+  }
+  const decimals = Math.max(...nums.map(decimalPlaces));
+  const fmt = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return (v) => (typeof v === "number" ? fmt.format(v) : formatCell(v, column));
+}
+
+/** Decimal places worth showing for a large value: 0 for integers, else 2. */
+function decimalPlaces(v: number): number {
+  return Number.isInteger(v) ? 0 : 2;
+}
+
 /** Two decimals for large values; four digits of precision where the value is small. */
 export function formatNumber(v: number): string {
   const a = Math.abs(v);
