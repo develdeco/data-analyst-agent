@@ -14,14 +14,24 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+from langgraph.errors import GraphRecursionError
+
 from analyst.agent.graph import AgentDeps, build_ask_graph
 from analyst.agent.llm import ChatModel
-from analyst.agent.prompts import build_analyst_system_prompt
+from analyst.agent.prompts import build_analyst_system_prompt, recursion_reply, run_failure_reply
 from analyst.agent.tools import ToolRunner
 from analyst.appstate.store import AppStore, ReportRecord
 from analyst.config import Settings
-from analyst.domain import Answer, Role, RunSummary
-from analyst.events import ErrorEvent, Event, ReportReady, RunFinished, RunStarted
+from analyst.domain import Answer, AnswerStatus, Role, RunSummary
+from analyst.events import AnswerReady, ErrorEvent, Event, ReportReady, RunFinished, RunStarted
+from analyst.reports import (
+    ReportDeps,
+    ReportResult,
+    build_report_graph,
+    build_section_graph,
+    run_report_workflow,
+)
+from analyst.reports.prompts import build_planner_system_prompt
 from analyst.semantic.models import SemanticLayer
 from analyst.semantic.retrieval import SemanticRetriever
 from analyst.sqlsafety import AuditLog, GuardedExecutor, SqlPolicy
@@ -31,6 +41,23 @@ from analyst.warehouse.base import Warehouse
 
 def new_id(prefix: str) -> str:
     return f"{prefix}_{uuid.uuid4().hex[:12]}"
+
+
+async def _drain(queue: asyncio.Queue[Event], task: asyncio.Future[Any]) -> AsyncIterator[Event]:
+    """Yield queued events until `task` is done, then whatever is left in the queue."""
+    while True:
+        getter = asyncio.ensure_future(queue.get())
+        try:
+            done, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not getter.done():
+                getter.cancel()
+        if getter in done:
+            yield getter.result()
+            continue
+        break
+    while not queue.empty():
+        yield queue.get_nowait()
 
 
 class ThreadRoleMismatchError(ValueError):
@@ -57,6 +84,9 @@ class AnalystService:
         self.store = store
         self.tracer = tracer or NoopTracer()
         self._graph = build_ask_graph()
+        self._report_graph = build_report_graph()
+        self._section_graph = build_section_graph()
+        self._planner_system = build_planner_system_prompt(layer)
         self.system_blocks: list[dict[str, Any]] = [
             {
                 "type": "text",
@@ -155,23 +185,18 @@ class AnalystService:
 
         task = asyncio.create_task(drive())
         try:
-            while True:
-                getter = asyncio.create_task(queue.get())
-                done, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
-                if getter in done:
-                    yield getter.result()
-                    continue
-                getter.cancel()
-                break
-            while not queue.empty():
-                yield queue.get_nowait()
+            async for event in _drain(queue, task):
+                yield event
             error: str | None = None
             try:
                 final_state = task.result()
                 answer = Answer.model_validate(final_state.get("answer") or {"status": "error"})
+            except GraphRecursionError:
+                answer = Answer(status="error", answer_markdown=recursion_reply())
+                yield AnswerReady(answer=answer)
             except Exception as exc:
                 error = f"{exc.__class__.__name__}: {exc}"
-                answer = Answer(status="error", answer_markdown="The run failed: " + error)
+                answer = Answer(status="error", answer_markdown=run_failure_reply(error))
                 yield ErrorEvent(message=error)
             failed = sum(1 for q in runner.queries if q.status != "ok")
             summary = summary.model_copy(
@@ -235,15 +260,141 @@ class AnalystService:
     ) -> AsyncIterator[Event]:
         """Plan and write a multi-section report from a brief, streaming progress.
 
-        Contract (implemented by the agent workstream): emits RunStarted(kind="report"),
-        then Status / Narration / ToolCall / SqlExecuted / ChartReady events as sections
-        are researched, one ReportSection per finished section (in index order), then
-        ReportReady(report_id, title, markdown) and RunFinished. Saves a RunSummary with
-        kind="report" (queries and charts of every section) and a ReportRecord whose
-        markdown and html are the exportable documents.
+        Events: RunStarted(kind="report"); Status / Narration / ToolCall / SqlExecuted /
+        ChartReady as sections are researched (up to three at once, so their events
+        interleave); one ReportSection per finished section, in index order (0-based);
+        Status "summarizing" and "assembling"; ReportReady(report_id, title, markdown);
+        RunFinished. When no plan can be made there is no ReportReady: an AnswerReady with
+        status "error" carries the reason, then RunFinished(status="error"). Saves a
+        RunSummary with kind="report" (queries and charts of every section) and a
+        ReportRecord whose markdown and html are the exportable documents. See ADR 0045-0047.
         """
-        raise NotImplementedError("reports are implemented by the agent workstream")
-        yield  # pragma: no cover - makes this an async generator
+        brief = brief.strip()
+        if not brief:
+            raise ValueError("a report needs a brief")
+        s = self.settings
+        run_id = new_id("run")
+        thread_id = new_id("thr")
+        report_id = new_id("rep")
+        await asyncio.to_thread(
+            self.store.create_thread,
+            thread_id=thread_id,
+            role=role,
+            user_name=user_name,
+            title=brief[:120],
+        )
+        queue: asyncio.Queue[Event] = asyncio.Queue()
+
+        async def emit(event: Event) -> None:
+            await queue.put(event)
+
+        deps = ReportDeps(
+            settings=s,
+            llm=self.llm,
+            system=self.system_blocks,
+            planner_system=self._planner_system,
+            layer=self.layer,
+            retriever=self.retriever,
+            executor=self.executor_for(role, audit),
+            emit=emit,
+            role=role,
+            brief=brief,
+            tracer=self.tracer,
+            section_graph=self._section_graph,
+        )
+        summary = RunSummary(
+            run_id=run_id,
+            thread_id=thread_id,
+            kind="report",
+            role=role,
+            question=brief,
+            status="running",
+            agent_model=s.agent_model,
+            classifier_model=s.classifier_model,
+        )
+        await asyncio.to_thread(self.store.save_run, summary)
+        yield RunStarted(run_id=run_id, thread_id=thread_id, kind="report", role=role.value)
+
+        started = time.perf_counter()
+        trace_ids: dict[str, str | None] = {"id": None, "url": None}
+
+        async def drive() -> ReportResult:
+            with self.tracer.run(
+                run_id=run_id, thread_id=thread_id, role=role.value, kind="report", question=brief
+            ) as trace:
+                trace_ids["id"], trace_ids["url"] = trace.trace_id, trace.trace_url
+                return await run_report_workflow(self._report_graph, deps)
+
+        task = asyncio.create_task(drive())
+        try:
+            async for event in _drain(queue, task):
+                yield event
+            result: ReportResult | None = None
+            status: AnswerStatus = "error"
+            answer: Answer
+            try:
+                result = task.result()
+            except Exception as exc:
+                error = f"{exc.__class__.__name__}: {exc}"
+                answer = Answer(status="error", answer_markdown=run_failure_reply(error))
+                yield ErrorEvent(message=error)
+            else:
+                status = result.status
+                if result.produced:
+                    answer = Answer(
+                        status=result.status,
+                        answer_markdown=result.markdown,
+                        query_ids=result.appendix_query_ids,
+                        chart_ids=[c.chart_id for c in result.charts],
+                        verification=result.verification,
+                    )
+                else:
+                    answer = Answer(status="error", answer_markdown=result.error or "")
+                    yield AnswerReady(answer=answer)
+            queries = result.queries if result else []
+            usage = result.usage if result else list(deps.plan_usage)
+            summary = summary.model_copy(
+                update={
+                    "status": status,
+                    "answer": answer,
+                    "queries": queries,
+                    "charts": result.charts if result else [],
+                    "usage": usage,
+                    "sql_attempts": len(queries),
+                    "failed_sql_attempts": sum(1 for q in queries if q.status != "ok"),
+                    "cost_usd": round(sum(u.cost_usd for u in usage), 6),
+                    "latency_ms": (time.perf_counter() - started) * 1000,
+                    "trace_id": trace_ids["id"],
+                    "trace_url": trace_ids["url"],
+                }
+            )
+            await asyncio.to_thread(self.store.save_run, summary)
+            if result is not None and result.produced:
+                record = ReportRecord(
+                    report_id=report_id,
+                    run_id=run_id,
+                    title=result.title,
+                    markdown=result.markdown,
+                    html=result.html,
+                    brief=brief,
+                    role=role,
+                )
+                await asyncio.to_thread(self.store.save_report, record)
+                yield ReportReady(report_id=report_id, title=result.title, markdown=result.markdown)
+            yield RunFinished(
+                run_id=run_id,
+                status=status,
+                cost_usd=summary.cost_usd,
+                latency_ms=summary.latency_ms,
+                sql_attempts=summary.sql_attempts,
+                trace_url=summary.trace_url,
+            )
+        finally:
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            self.tracer.flush()
 
     async def run_report(
         self,

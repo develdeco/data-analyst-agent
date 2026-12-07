@@ -110,6 +110,8 @@ def fake_message(
     model: str = "fake-model",
     input_tokens: int = 100,
     output_tokens: int = 20,
+    cache_read_tokens: int = 0,
+    cache_write_tokens: int = 0,
 ) -> Message:
     return Message(
         id="msg_fake",
@@ -119,7 +121,12 @@ def fake_message(
         content=list(content),
         stop_reason=stop_reason,  # type: ignore[arg-type]
         stop_sequence=None,
-        usage=Usage(input_tokens=input_tokens, output_tokens=output_tokens),
+        usage=Usage(
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_input_tokens=cache_read_tokens,
+            cache_creation_input_tokens=cache_write_tokens,
+        ),
     )
 
 
@@ -161,11 +168,23 @@ class FakeChatModel:
         effort: str,
         on_text: TextCallback | None = None,
     ) -> Message:
-        self.calls.append({"kind": "complete", "model": model, "messages": list(messages)})
+        self.calls.append(
+            {
+                "kind": "complete",
+                "model": model,
+                "system": system,
+                "tools": tools,
+                "messages": list(messages),
+                "max_tokens": max_tokens,
+                "effort": effort,
+            }
+        )
         if not self.script:
             raise AssertionError("FakeChatModel script exhausted")
         step = self.script.pop(0)
         msg = step(messages) if callable(step) else step
+        if msg.model == "fake-model":  # report the model that was asked, as the API does
+            msg = msg.model_copy(update={"model": model})
         if on_text is not None:
             for block in msg.content:
                 if block.type == "text":
@@ -182,7 +201,16 @@ class FakeChatModel:
         max_tokens: int,
         effort: str,
     ) -> tuple[T | None, Message]:
-        self.calls.append({"kind": "parse", "model": model, "messages": list(messages)})
+        self.calls.append(
+            {
+                "kind": "parse",
+                "model": model,
+                "system": system,
+                "messages": list(messages),
+                "max_tokens": max_tokens,
+                "effort": effort,
+            }
+        )
         result = self.parse_results.pop(0) if self.parse_results else None
         if result is not None and not isinstance(result, output_format):
             raise AssertionError(f"scripted parse result is not a {output_format.__name__}")
