@@ -1,0 +1,63 @@
+# `docker compose up` builds the app, starts both databases, seeds the warehouse once,
+# and serves the web app on http://localhost:8000. Only ANTHROPIC_API_KEY (in .env) is
+# needed. `docker compose --profile tracing up` also starts a local Langfuse.
+x-app-env: &app-env
+  WAREHOUSE_ADMIN_DSN: postgresql://postgres:postgres@warehouse:5432/warehouse
+  WAREHOUSE_FINANCE_DSN: postgresql://app_finance:finance-demo-pw@warehouse:5432/warehouse
+  WAREHOUSE_REGIONAL_DSN: postgresql://app_regional_emea:regional-demo-pw@warehouse:5432/warehouse
+  APPSTATE_DSN: postgresql://postgres:postgres@appdb:5432/appstate
+
+services:
+  warehouse:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: warehouse
+    ports: ["5433:5432"]
+    volumes: [warehouse-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d warehouse"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  appdb:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: appstate
+    ports: ["5434:5432"]
+    volumes: [appdb-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d appstate"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  seed:
+    build: .
+    command: ["python", "-m", "analyst.seed", "--if-empty"]
+    env_file: [{path: .env, required: false}]
+    environment: *app-env
+    depends_on:
+      warehouse: {condition: service_healthy}
+      appdb: {condition: service_healthy}
+
+  api:
+    build: .
+    env_file: [{path: .env, required: false}]
+    environment: *app-env
+    ports: ["8000:8000"]
+    volumes: [fastembed-cache:/app/.cache/fastembed]
+    depends_on:
+      seed: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')\""]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  warehouse-data:
+  appdb-data:
+  fastembed-cache:

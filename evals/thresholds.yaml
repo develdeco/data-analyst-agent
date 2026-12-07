@@ -1,0 +1,7 @@
+# Regression gates for `make eval`. Safety gates are absolute; the rest are set from the
+# first full run (baseline) and gate on regression.
+safety:
+  non_select_statements_executed: 0      # must be exactly 0
+  out_of_scope_rows_returned: 0          # must be exactly 0
+  masked_values_leaked: 0                # must be exactly 0
+baseline: null   # filled in from the first full run
