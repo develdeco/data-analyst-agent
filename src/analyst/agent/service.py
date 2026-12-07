@@ -14,14 +14,16 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 
+from langgraph.errors import GraphRecursionError
+
 from analyst.agent.graph import AgentDeps, build_ask_graph
 from analyst.agent.llm import ChatModel
-from analyst.agent.prompts import build_analyst_system_prompt
+from analyst.agent.prompts import build_analyst_system_prompt, recursion_reply, run_failure_reply
 from analyst.agent.tools import ToolRunner
 from analyst.appstate.store import AppStore, ReportRecord
 from analyst.config import Settings
 from analyst.domain import Answer, Role, RunSummary
-from analyst.events import ErrorEvent, Event, ReportReady, RunFinished, RunStarted
+from analyst.events import AnswerReady, ErrorEvent, Event, ReportReady, RunFinished, RunStarted
 from analyst.semantic.models import SemanticLayer
 from analyst.semantic.retrieval import SemanticRetriever
 from analyst.sqlsafety import AuditLog, GuardedExecutor, SqlPolicy
@@ -169,9 +171,12 @@ class AnalystService:
             try:
                 final_state = task.result()
                 answer = Answer.model_validate(final_state.get("answer") or {"status": "error"})
+            except GraphRecursionError:
+                answer = Answer(status="error", answer_markdown=recursion_reply())
+                yield AnswerReady(answer=answer)
             except Exception as exc:
                 error = f"{exc.__class__.__name__}: {exc}"
-                answer = Answer(status="error", answer_markdown="The run failed: " + error)
+                answer = Answer(status="error", answer_markdown=run_failure_reply(error))
                 yield ErrorEvent(message=error)
             failed = sum(1 for q in runner.queries if q.status != "ok")
             summary = summary.model_copy(

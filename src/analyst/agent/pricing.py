@@ -16,6 +16,14 @@ PRICES_PER_MTOK: dict[str, tuple[float, float, float, float, float]] = {
 HAIKU_LONG_PROMPT = (0.50, 2.50, 0.625, 1.00, 0.05)
 
 
+def price_key(model: str) -> str | None:
+    """Exact ID, or the longest known ID that `model` extends (dated snapshots)."""
+    if model in PRICES_PER_MTOK:
+        return model
+    known = [k for k in PRICES_PER_MTOK if model.startswith(k)]
+    return max(known, key=len) if known else None
+
+
 def usage_to_llm_usage(model: str, usage: Usage, *, purpose: str = "") -> LLMUsage:
     inp = usage.input_tokens or 0
     out = usage.output_tokens or 0
@@ -24,8 +32,9 @@ def usage_to_llm_usage(model: str, usage: Usage, *, purpose: str = "") -> LLMUsa
     cc = usage.cache_creation
     write_1h = (cc.ephemeral_1h_input_tokens if cc else 0) or 0
     write_5m = write_all - write_1h
-    prices = PRICES_PER_MTOK.get(model)
-    if model == "claude-haiku-5-5" and inp + write_all + read > 100_000:
+    key = price_key(model)
+    prices = PRICES_PER_MTOK[key] if key else None
+    if key == "claude-haiku-5-5" and inp + write_all + read > 100_000:
         prices = HAIKU_LONG_PROMPT
     cost = 0.0
     if prices:
