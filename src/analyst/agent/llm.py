@@ -1,0 +1,189 @@
+"""Chat-model seam. Production talks to Anthropic through the official SDK; tests use
+`FakeChatModel`, which replays scripted `anthropic.types.Message` objects offline."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import anthropic
+from anthropic.types import Message, TextBlock, ToolUseBlock, Usage
+from pydantic import BaseModel
+
+TextCallback = Callable[[str], Awaitable[None]]
+
+
+class ChatModel(Protocol):
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        max_tokens: int,
+        effort: str,
+        on_text: TextCallback | None = None,
+    ) -> Message:
+        """One model turn (streamed when `on_text` is given). Returns the final Message."""
+        ...
+
+    async def parse[T: BaseModel](
+        self,
+        *,
+        model: str,
+        system: str,
+        messages: list[dict[str, Any]],
+        output_format: type[T],
+        max_tokens: int,
+        effort: str,
+    ) -> tuple[T | None, Message]:
+        """Structured output call. Returns (parsed or None on refusal, raw message)."""
+        ...
+
+
+class AnthropicChatModel:
+    def __init__(self, *, api_key: str | None, timeout_s: float, max_retries: int) -> None:
+        self._client = anthropic.AsyncAnthropic(
+            api_key=api_key, timeout=timeout_s, max_retries=max_retries
+        )
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        max_tokens: int,
+        effort: str,
+        on_text: TextCallback | None = None,
+    ) -> Message:
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "system": system,
+            "messages": messages,
+            "output_config": {"effort": effort},
+            "cache_control": {"type": "ephemeral"},
+        }
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = {"type": "auto"}
+        async with self._client.messages.stream(**kwargs) as stream:
+            async for event in stream:
+                if event.type == "text" and on_text is not None:
+                    await on_text(event.text)
+            return await stream.get_final_message()
+
+    async def parse[T: BaseModel](
+        self,
+        *,
+        model: str,
+        system: str,
+        messages: list[dict[str, Any]],
+        output_format: type[T],
+        max_tokens: int,
+        effort: str,
+    ) -> tuple[T | None, Message]:
+        resp = await self._client.messages.parse(
+            model=model,
+            max_tokens=max_tokens,
+            system=system,
+            messages=messages,  # type: ignore[arg-type]
+            output_format=output_format,
+            output_config={"effort": effort},  # type: ignore[typeddict-item]
+        )
+        if resp.stop_reason == "refusal":
+            return None, resp
+        return resp.parsed_output, resp
+
+
+# --------------------------------------------------------------------------- fakes
+
+
+def fake_message(
+    content: Sequence[Any],
+    *,
+    stop_reason: str = "end_turn",
+    model: str = "fake-model",
+    input_tokens: int = 100,
+    output_tokens: int = 20,
+) -> Message:
+    return Message(
+        id="msg_fake",
+        type="message",
+        role="assistant",
+        model=model,
+        content=list(content),
+        stop_reason=stop_reason,  # type: ignore[arg-type]
+        stop_sequence=None,
+        usage=Usage(input_tokens=input_tokens, output_tokens=output_tokens),
+    )
+
+
+def text(t: str) -> TextBlock:
+    return TextBlock(type="text", text=t)
+
+
+_tool_counter = 0
+
+
+def tool_use(name: str, input: dict[str, Any], id: str | None = None) -> ToolUseBlock:
+    global _tool_counter
+    _tool_counter += 1
+    return ToolUseBlock(
+        type="tool_use", id=id or f"toolu_fake_{_tool_counter}", name=name, input=input
+    )
+
+
+ScriptStep = Message | Callable[[list[dict[str, Any]]], Message]
+
+
+@dataclass
+class FakeChatModel:
+    """Replays scripted turns. Each `complete` pops the next step; a callable step
+    receives the messages so a test can build the reply from earlier tool results."""
+
+    script: list[ScriptStep] = field(default_factory=list)
+    parse_results: list[BaseModel] = field(default_factory=list)
+    calls: list[dict[str, Any]] = field(default_factory=list)
+
+    async def complete(
+        self,
+        *,
+        model: str,
+        system: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        max_tokens: int,
+        effort: str,
+        on_text: TextCallback | None = None,
+    ) -> Message:
+        self.calls.append({"kind": "complete", "model": model, "messages": list(messages)})
+        if not self.script:
+            raise AssertionError("FakeChatModel script exhausted")
+        step = self.script.pop(0)
+        msg = step(messages) if callable(step) else step
+        if on_text is not None:
+            for block in msg.content:
+                if block.type == "text":
+                    await on_text(block.text)
+        return msg
+
+    async def parse[T: BaseModel](
+        self,
+        *,
+        model: str,
+        system: str,
+        messages: list[dict[str, Any]],
+        output_format: type[T],
+        max_tokens: int,
+        effort: str,
+    ) -> tuple[T | None, Message]:
+        self.calls.append({"kind": "parse", "model": model, "messages": list(messages)})
+        result = self.parse_results.pop(0) if self.parse_results else None
+        if result is not None and not isinstance(result, output_format):
+            raise AssertionError(f"scripted parse result is not a {output_format.__name__}")
+        return result, fake_message([text(result.model_dump_json() if result else "")], model=model)
