@@ -80,6 +80,7 @@ CHURN_REASON_P = {
     "mid_market": [0.10, 0.26, 0.25, 0.22, 0.10, 0.07],
     "enterprise": [0.06, 0.18, 0.25, 0.27, 0.18, 0.06],
 }
+SIM_SALT = 7  # picked so the planted price shock stands out cleanly (see ADR 0011)
 PRICE_SHOCK_REASON_SHARE = 1 - 1 / PRICE_SHOCK  # excess churn in the window is price-driven
 
 
@@ -275,7 +276,7 @@ def _in_price_window(account: Account, plan_id: int, b: dt.date) -> bool:
 
 def simulate(account: Account, seed: int, *, force_price_churn: bool = False) -> None:
     """Fill account.subs and account.events (deterministic for a given seed)."""
-    rng = child_rng(seed, 3, account.account_id, int(force_price_churn))
+    rng = child_rng(seed, 3, account.account_id, int(force_price_churn), SIM_SALT)
     seg = account.segment
     subs: list[Sub] = []
     events: list[Ev] = []

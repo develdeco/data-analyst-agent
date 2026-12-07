@@ -22,6 +22,7 @@ from analyst.seed._lifecycle import Account, Sub
 
 NET_DAYS = {"smb": 15, "mid_market": 30, "enterprise": 45}
 P_VOID_SIBLING = 0.012
+PLANT_AMOUNT_CAP = 60_000.0  # planted boundary payments are large but not whole-month dominating
 # Cumulative outcome thresholds: on time, late, card retry, partial, else unpaid.
 OUTCOME_CUM = (0.84, 0.92, 0.95, 0.98)
 
@@ -128,6 +129,8 @@ def plant_boundary_payments(invoices: list[Inv], n_per_boundary: int, seed: int)
         lo = bisect.bisect_left(times, ts(boundary - dt.timedelta(days=12)))
         hi = bisect.bisect_left(times, ts(boundary + dt.timedelta(days=12)))
         cands = [t for t in singles[lo:hi] if t[0] < boundary and id(t[1]) not in used]
+        sized = [t for t in cands if t[1].amount <= PLANT_AMOUNT_CAP]
+        cands = sized or sorted(cands, key=lambda t: t[1].amount)[:n_per_boundary]
         cands.sort(key=lambda t: (-t[1].amount, t[2].account_id))
         for _, pay, _inv in cands[:n_per_boundary]:
             pay.paid_at = ts(boundary, 3600 + int(rng.integers(0, 3 * 3600)))
