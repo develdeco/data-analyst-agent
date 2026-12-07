@@ -232,11 +232,13 @@ def test_shutdown_is_bounded_when_the_flush_hangs() -> None:
 
 
 def test_unreachable_langfuse_does_not_slow_or_fail_the_app() -> None:
-    # the real OTLP exporter, pointed at a port nothing listens on
+    # the real OTLP exporter, pointed at a port nothing listens on; its provider is not
+    # flushed again at interpreter exit, which would log export failures after the run
     t = LangfuseTracer.create(
         public_key=f"pk-lf-{uuid.uuid4().hex[:8]}",
         secret_key="sk-lf-test",
         base_url="http://127.0.0.1:1",
+        tracer_provider=TracerProvider(shutdown_on_exit=False),
     )
     start = time.perf_counter()
     for i in range(20):
