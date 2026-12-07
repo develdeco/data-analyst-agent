@@ -59,6 +59,7 @@ class ReportModel:
     delay: float = 0.0
     section_delays: dict[int, float] = field(default_factory=dict)
     fail_parse: bool = False
+    fail_parse_from: int = 10**9  # index of the first parse call that raises
     calls: list[dict[str, Any]] = field(default_factory=list)
     in_flight: int = 0
     peak: int = 0
@@ -109,7 +110,7 @@ class ReportModel:
                 "messages": messages,
             }
         )
-        if self.fail_parse:
+        if self.fail_parse or len(self.calls_of("parse")) > self.fail_parse_from:
             raise RuntimeError("model down")
         queue: list[Any] = self.plans if output_format is ReportPlan else self.summaries
         result = queue.pop(0)
@@ -608,3 +609,125 @@ async def test_system_prompts_are_byte_stable_across_runs() -> None:
     assert service._planner_system == planner_before
     assert "# Metrics" in planner_before
     assert "mrr:" in planner_before
+
+
+def _assistant_content(call: dict[str, Any], index: int) -> Any:
+    return [m for m in call["messages"] if m["role"] == "assistant"][index]["content"]
+
+
+async def test_plan_retry_replays_the_assistant_turn_as_returned() -> None:
+    llm = ReportModel(
+        plans=[plan([f"T{i}" for i in range(8)]), plan()],
+        summaries=[ReportSummary(summary_markdown="Billing: 1,234 invoices.")],
+        sections={i: billing_script_for(i) for i in range(1, 4)},
+    )
+    await make_service(llm).run_report(brief="x", role=Role.FINANCE)
+    replayed = _assistant_content(llm.calls_of("parse")[1], 0)
+    assert replayed == [{"type": "text", "text": "{}"}]  # the original content blocks
+
+
+async def test_failed_plan_retry_keeps_the_trimmed_first_plan() -> None:
+    llm = ReportModel(
+        plans=[plan([f"T{i}" for i in range(8)])],
+        summaries=[ReportSummary(summary_markdown="Billing: 1,234 invoices.")],
+        sections={i: billing_script_for(i) for i in range(1, 7)},
+        fail_parse_from=1,
+    )
+    # the summary call also raises (index 2): the report still ships with the fallback
+    _, events, record = await make_service(llm).run_report(brief="x", role=Role.FINANCE)
+    assert record is not None
+    assert len([e for e in events if isinstance(e, ReportSection)]) == 6
+
+
+async def test_plan_with_too_few_sections_after_retry_is_a_planning_failure() -> None:
+    llm = ReportModel(plans=[plan(["Only"]), plan(["Only"])], summaries=[])
+    summary, events, record = await make_service(llm).run_report(brief="x", role=Role.FINANCE)
+    assert record is None
+    assert summary.status == "error"
+    assert (
+        "fewer than" in next(e for e in events if isinstance(e, AnswerReady)).answer.answer_markdown
+    )
+
+
+async def test_failed_summary_retry_delivers_the_first_summary_flagged() -> None:
+    llm = standard_model(fail_parse_from=1)
+    llm.summaries = [ReportSummary(summary_markdown="Accounts grew 91%.")]
+    llm.fail_parse_from = 1  # plan ok (index 0), summary 1 ok? see below
+    llm.plans = [plan()]
+    # parse calls: plan (0), summary (1) -> make the retry (2) fail instead
+    llm.fail_parse_from = 2
+    summary, _, record = await make_service(llm).run_report(brief="review", role=Role.FINANCE)
+    assert record is not None
+    assert "Accounts grew 91%." in record.markdown
+    assert summary.answer is not None
+    assert summary.answer.verification.unverified == ["91%"]
+
+
+async def test_summary_retry_replays_the_assistant_turn_as_returned() -> None:
+    llm = standard_model()
+    llm.summaries = [
+        ReportSummary(summary_markdown="Accounts grew 91%."),
+        ReportSummary(summary_markdown="There are 20 accounts in EMEA."),
+    ]
+    await make_service(llm).run_report(brief="review", role=Role.FINANCE)
+    assert _assistant_content(llm.calls_of("parse")[2], 0) == [{"type": "text", "text": "{}"}]
+
+
+async def test_numbers_only_in_the_plan_are_not_treated_as_user_supplied() -> None:
+    invented = ReportPlan(
+        title="Review",
+        sections=[
+            SectionPlan(
+                title=t,
+                goal="Explain why MRR reached $4,812,337 and churn hit 7.35%",
+                questions=["What happened?"],
+                metrics=[],
+            )
+            for t in ("A", "B", "C")
+        ],
+    )
+    llm = standard_model()
+    llm.plans = [invented]
+    claim = "MRR reached $4,812,337 while churn hit 7.35%."
+    llm.sections[1] = [
+        run_sql(INVOICES_SQL),
+        submit(claim, query="s1_q1"),
+        submit(claim, query="s1_q1"),
+    ]
+    _, events, _ = await make_service(llm).run_report(brief="review", role=Role.FINANCE)
+    section = next(e for e in events if isinstance(e, ReportSection))
+    assert "Figures not matched to a query result" in section.markdown
+    assert "4,812,337" in section.markdown.split("Figures not matched")[1]
+
+
+async def test_unverified_note_is_kept_on_a_cannot_answer_section() -> None:
+    llm = standard_model()
+    body = "Support is unavailable; last year it was 91%."
+    refusal = step(
+        tool_use(
+            "submit_answer",
+            {
+                "status": "cannot_answer",
+                "answer_markdown": body,
+                "assumptions": [],
+                "primary_query_id": "",
+                "query_ids": [],
+                "chart_ids": [],
+            },
+        )
+    )
+    llm.sections[3] = [refusal, refusal]
+    _, events, _ = await make_service(llm).run_report(brief="x", role=Role.FINANCE)
+    section = [e for e in events if isinstance(e, ReportSection)][2]
+    assert "Figures not matched to a query result: 91%" in section.markdown
+
+
+async def test_summarizing_status_is_emitted_even_when_no_section_answered() -> None:
+    llm = ReportModel(
+        plans=[plan()],
+        summaries=[],
+        sections={1: failing_script(), 2: failing_script(), 3: failing_script()},
+    )
+    _, events, _ = await make_service(llm).run_report(brief="x", role=Role.FINANCE)
+    stages = [e.stage for e in events if isinstance(e, Status)]
+    assert stages[-2:] == ["summarizing", "assembling"]

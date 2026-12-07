@@ -217,6 +217,8 @@ async def plan_report(deps: ReportDeps) -> tuple[ReportPlan | None, str]:
                 )
             except Exception as exc:
                 span.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}")
+                if plan is not None and len(plan.sections) >= MIN_SECTIONS:
+                    break  # the corrective retry failed: keep the first plan, trimmed
                 return None, f"the model request failed ({exc.__class__.__name__})"
             usage = message_usage(msg, PLAN_PURPOSE, requested_model=s.agent_model)
             deps.plan_usage.append(usage)
@@ -224,16 +226,23 @@ async def plan_report(deps: ReportDeps) -> tuple[ReportPlan | None, str]:
                 output=parsed.model_dump() if parsed else None, usage=usage, model=usage.model
             )
         if parsed is None:
+            if plan is not None and len(plan.sections) >= MIN_SECTIONS:
+                break
             return None, "the model declined to plan this report"
         plan = parsed
         if MIN_SECTIONS <= len(plan.sections) <= MAX_SECTIONS:
             break
         messages += [
-            {"role": "assistant", "content": plan.model_dump_json()},
+            # replayed exactly as returned (thinking blocks and signatures included)
+            {
+                "role": "assistant",
+                "content": [b.model_dump(exclude_none=True) for b in msg.content],
+            },
             {"role": "user", "content": plan_size_feedback(len(plan.sections))},
         ]
-    if plan is None or not plan.sections:
-        return None, "the plan has no sections"
+    if plan is None or len(plan.sections) < MIN_SECTIONS:
+        count = 0 if plan is None else len(plan.sections)
+        return None, f"the plan has {count} sections, fewer than the {MIN_SECTIONS} required"
     return _tidy_plan(plan, deps), ""
 
 
@@ -287,10 +296,10 @@ def _outcome(
         markdown = body
         if answer.assumptions:
             markdown += "\n\n**Assumptions**\n\n" + "\n".join(f"- {a}" for a in answer.assumptions)
-        if answer.verification.unverified:
-            markdown += "\n\n_" + unverified_note(answer.verification.unverified) + "_"
     else:
         markdown = section_failure_markdown(status, body)
+    if answer.verification.unverified:
+        markdown += "\n\n_" + unverified_note(answer.verification.unverified) + "_"
     return SectionOutcome(
         index=index,
         title=title,
@@ -308,7 +317,9 @@ def _outcome(
 async def run_section(deps: ReportDeps, plan: ReportPlan, index: int) -> SectionOutcome:
     s = deps.settings
     section = plan.sections[index]
-    question = "\n".join([deps.brief, section.title, section.goal, *section.questions])
+    # Verification treats numbers in `question` as user-supplied, so it carries only the
+    # user's brief; model-written plan text must not launder figures (ADR 0047).
+    question = deps.brief
     runner = ToolRunner(
         executor=deps.executor,
         layer=deps.layer,
@@ -401,13 +412,14 @@ async def summarize_node(state: ReportState, runtime: Runtime[ReportDeps]) -> di
     titles = [o.title for o in outcomes]
     gaps = [o.title for o in outcomes if o.status != "answered"]
     fallback = {"markdown": fallback_summary(titles, gaps), "unverified": [], "checked": 0}
+    await deps.emit(Status(stage="summarizing", message="Writing the executive summary"))
     if not answered:
         return {"summary": fallback}
-    await deps.emit(Status(stage="summarizing", message="Writing the executive summary"))
     ok_queries = [q for o in outcomes for q in o.queries if q.status == "ok"]
     messages: list[dict[str, Any]] = [
         {"role": "user", "content": build_summary_message(deps.brief, plan.title, outcomes)}
     ]
+    first: dict[str, Any] | None = None
     for attempt in range(_SUMMARY_ATTEMPTS):
         with deps.tracer.span(
             "report.summary",
@@ -425,26 +437,29 @@ async def summarize_node(state: ReportState, runtime: Runtime[ReportDeps]) -> di
                 )
             except Exception as exc:
                 span.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}")
-                return {"summary": fallback}
+                return {"summary": first or fallback}
             usage = message_usage(msg, SUMMARY_PURPOSE, requested_model=s.agent_model)
             deps.summary_usage.append(usage)
             span.update(
                 output=parsed.model_dump() if parsed else None, usage=usage, model=usage.model
             )
         if parsed is None or not parsed.summary_markdown.strip():
-            return {"summary": fallback}
+            return {"summary": first or fallback}
         text = parsed.summary_markdown.strip()
         check = verify_numbers(text, ok_queries, question=deps.brief)
+        result = {
+            "markdown": text,
+            "unverified": check.unverified,
+            "checked": check.numbers_checked,
+        }
         if not check.unverified or attempt == _SUMMARY_ATTEMPTS - 1:
-            return {
-                "summary": {
-                    "markdown": text,
-                    "unverified": check.unverified,
-                    "checked": check.numbers_checked,
-                }
-            }
+            return {"summary": result}
+        first = result  # kept (flagged as unverified) if the corrective retry fails
         messages += [
-            {"role": "assistant", "content": text},
+            {
+                "role": "assistant",
+                "content": [b.model_dump(exclude_none=True) for b in msg.content],
+            },
             {"role": "user", "content": summary_rejected_reply(check.unverified)},
         ]
     return {"summary": fallback}  # unreachable: the last attempt returns above

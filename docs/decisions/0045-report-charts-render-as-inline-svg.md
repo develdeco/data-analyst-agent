@@ -14,8 +14,10 @@ spec features (expressions, URLs) in the reader's browser.
   6.4 and a JS runtime, no Node or browser needed). The HTML export renders each chart to
   SVG offline with `vl_version="v6.4"` and inlines it. A readable default view size is
   passed as chart config; a spec's own sizing wins.
-- Specs that reference external data (any `url` key) are never rendered, and
-  `allowed_base_urls=[]` is passed as well. A chart that fails to render (or is refused)
+- Specs that reference external data (a `url` key outside `data.values` rows), carry
+  their own nested data source (layer data, lookups) or use a data generator (`sequence`,
+  `sphere`, `graticule`) are never rendered, and `allowed_base_urls=[]` is passed as well.
+  Font properties and `href` channels are dropped before rendering (see ADR 0048). A chart that fails to render (or is refused)
   is replaced in the HTML by its data table and a short notice; the report still
   completes.
 - The rendered SVG is sanitised before embedding: element allow-list (no script,

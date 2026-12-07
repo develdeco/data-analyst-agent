@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
 from typing import Any
 
@@ -241,3 +242,121 @@ def test_html_without_queries_or_charts_still_renders() -> None:
     html = render_html(document(sections=[SectionDoc("A", "text")], charts=[], queries=[]))
     assert "No queries were used." in html
     assert "<figure" not in html
+
+
+def _spec_with(**extra: Any) -> ChartArtifact:
+    return chart(extra=extra)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {
+            "layer": [
+                {"data": {"sequence": {"start": 0, "stop": 100000, "as": "n"}}, "mark": "point"}
+            ]
+        },
+        {"layer": [{"data": {"values": [{"n": 1}]}, "mark": "point"}]},
+        {"transform": [{"lookup": "n", "from": {"data": {"sphere": True}, "key": "n"}}]},
+    ],
+)
+def test_nested_or_generated_data_is_never_rendered(extra: dict[str, Any]) -> None:
+    with pytest.raises(ChartRenderError):
+        render_chart_svg(_spec_with(**extra))
+
+
+def test_a_column_named_url_still_renders() -> None:
+    values = [{"region": "NA", "n": 1, "url": "x.example"}, {"region": "EMEA", "n": 2, "url": "y"}]
+    assert render_chart_svg(chart(values=values)).startswith("<svg")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"config": {"font": 'x"><b'}},
+        {"config": {"font": "Ar<ial"}},
+        {
+            "encoding": {
+                "x": {
+                    "field": "region",
+                    "type": "nominal",
+                    "axis": {"labelFont": {"expr": "datum.label"}},
+                },
+                "y": {"field": "n", "type": "quantitative"},
+            },
+            "data": {"values": [{"region": "EMEA <Partner>", "n": 1}]},
+        },
+    ],
+)
+def test_font_values_cannot_crash_the_renderer(extra: dict[str, Any]) -> None:
+    # vl-convert aborts the whole process on a '<' in a font; the render runs in a child
+    # process, so this test surviving is the regression check.
+    with contextlib.suppress(ChartRenderError):
+        render_chart_svg(_spec_with(**extra))
+
+
+def test_renderer_crash_falls_back_to_the_data_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    import analyst.reports.charts as charts_mod
+
+    monkeypatch.setattr(charts_mod, "_RENDER_TIMEOUT_S", 0.001)
+    html_doc = render_html(document(sections=[SectionDoc("S", "x", "answered", ["s1_c1"])]))
+    assert "could not be drawn" in html_doc
+    assert "<td>EMEA</td>" in html_doc
+    assert "Traceback" not in html_doc
+    assert "vl-convert failed" not in html_doc
+
+
+def test_oversized_svg_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    import analyst.reports.charts as charts_mod
+
+    monkeypatch.setattr(charts_mod, "_MAX_SVG_BYTES", 100)
+    with pytest.raises(ChartRenderError, match="too large"):
+        render_chart_svg(chart())
+
+
+def test_href_channel_is_dropped_so_the_chart_still_draws() -> None:
+    enc = {
+        "x": {"field": "region", "type": "nominal"},
+        "y": {"field": "n", "type": "quantitative"},
+        "href": {"field": "region", "type": "nominal"},
+    }
+    assert render_chart_svg(chart(extra={"encoding": enc})).startswith("<svg")
+
+
+def test_markdown_export_neutralizes_brief_html_and_js_links() -> None:
+    doc = document(
+        brief="<img src=x onerror=alert('brief')>",
+        sections=[
+            SectionDoc(
+                title="S",
+                markdown="[a](javascript:alert(1)) [b](JAVASCRIPT:alert(1)) "
+                "[c](&#106;avascript:alert(1)) [ok](https://example.com)\n\n[r]: javascript:alert(2)",
+                status="answered",
+            )
+        ],
+    )
+    md = render_markdown(doc)
+    assert "<img" not in md
+    assert "javascript:" not in md.lower()
+    assert "avascript:" not in md.lower()
+    assert "(https://example.com)" in md
+
+
+def test_markdown_table_cells_escape_link_brackets() -> None:
+    values = [{"region": "[x](javascript:alert(1))", "n": 1}]
+    md = render_markdown(
+        document(
+            sections=[SectionDoc("S", "x", "answered", ["s1_c1"])],
+            charts=[chart(values=values)],
+        )
+    )
+    assert "\\[x\\](javascript" in md
+
+
+def test_a_renderer_process_crash_is_contained_and_the_worker_recovers() -> None:
+    from analyst.reports.charts import _render_in_child
+
+    crashing = {**chart().spec, "config": {"font": "Ar<ial"}}  # panics vl-convert in-process
+    with pytest.raises(ChartRenderError):
+        _render_in_child(crashing)
+    assert render_chart_svg(chart()).startswith("<svg")  # a fresh worker serves the next one

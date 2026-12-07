@@ -10,11 +10,15 @@ portably; it carries each chart as a title plus the data table behind it
 
 from __future__ import annotations
 
+import atexit
+import json
+import logging
 import re
+import subprocess
+import sys
+import threading
 import xml.etree.ElementTree as ET
 from typing import Any
-
-import vl_convert as vlc
 
 from analyst.domain import ChartArtifact
 
@@ -34,6 +38,11 @@ _ALLOWED_TAGS = frozenset(
 _UNWRAP_TAGS = frozenset({"a"})  # hyperlink marks: keep the drawing, drop the link
 _UNSAFE_VALUE = re.compile(r"javascript:|data:text|@import|expression\(|url\(\s*(?!['\"]?#)", re.I)
 _MAX_TABLE_ROWS = 20
+_RENDER_TIMEOUT_S = 60
+_MAX_SVG_BYTES = 2_000_000
+_GENERATORS = frozenset({"sequence", "sphere", "graticule"})
+_log = logging.getLogger(__name__)
+NEWLINE = bytes([10])  # request/reply framing of the renderer child: one JSON per line
 # Defaults for specs that do not size themselves; a spec's own config still wins.
 _CHART_CONFIG = {
     "view": {
@@ -49,12 +58,45 @@ class ChartRenderError(Exception):
     """The chart cannot be drawn offline; the export falls back to its data table."""
 
 
-def _has_external_data(node: Any) -> bool:
+def _unsafe_spec(node: Any, *, top: bool = True) -> str:
+    """Why a spec must not be rendered, or "". The data of a chart is the query result
+    placed at the top level by `build_chart`: external urls, data generators and any
+    nested data source (layers, lookups) would draw values that came from no query."""
     if isinstance(node, dict):
-        return "url" in node or any(_has_external_data(v) for v in node.values())
+        for key, value in node.items():
+            if key == "url":
+                return "the chart spec references external data"
+            if key in _GENERATORS and isinstance(value, dict | bool):
+                return "the chart spec generates its own data"
+            if key == "data" and not top and isinstance(value, dict):
+                return "the chart spec carries a nested data source"
+            if key == "data" and top and isinstance(value, dict):
+                reason = _unsafe_spec({k: v for k, v in value.items() if k != "values"}, top=False)
+            else:
+                reason = _unsafe_spec(value, top=False)
+            if reason:
+                return reason
+    elif isinstance(node, list):
+        for item in node:
+            reason = _unsafe_spec(item, top=False)
+            if reason:
+                return reason
+    return ""
+
+
+def _strip_risky(node: Any) -> Any:
+    """Copy of the spec without font properties (a '<' in one panics vl-convert's text
+    parser, possibly via an expression over warehouse values) and href channels, which
+    vl-convert cannot render."""
+    if isinstance(node, dict):
+        return {
+            k: _strip_risky(v)
+            for k, v in node.items()
+            if not k.lower().endswith("font") and k != "href"
+        }
     if isinstance(node, list):
-        return any(_has_external_data(v) for v in node)
-    return False
+        return [_strip_risky(v) for v in node]
+    return node
 
 
 def _local(tag: str) -> str:
@@ -99,17 +141,75 @@ def sanitize_svg(svg: str) -> str:
     return ET.tostring(cleaned[0], encoding="unicode")
 
 
-def render_chart_svg(chart: ChartArtifact) -> str:
-    """Sanitised inline SVG for a chart. Blocking (JS runtime): call from a thread."""
-    if _has_external_data(chart.spec):
-        raise ChartRenderError("the chart spec references external data")
-    try:
-        svg = vlc.vegalite_to_svg(
-            chart.spec, vl_version=VEGA_LITE_VERSION, config=_CHART_CONFIG, allowed_base_urls=[]
+class _Worker:
+    """One long-lived renderer child process (vl-convert's runtime takes seconds to start),
+    restarted whenever it dies or times out. A Rust panic, hang or memory blow-up in the
+    renderer kills only the child, never the API worker. Requests are serialised."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._proc: subprocess.Popen[bytes] | None = None
+
+    def _spawn(self) -> subprocess.Popen[bytes]:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "analyst.reports._render_child"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
         )
-    except Exception as exc:  # vl-convert raises ValueError with the JS error text
-        raise ChartRenderError(f"vl-convert failed: {str(exc)[:300]}") from exc
-    return sanitize_svg(svg)
+        self._proc = proc
+        return proc
+
+    def stop(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        if proc is not None:
+            proc.wait()
+
+    def render(self, request: dict[str, Any]) -> str:
+        payload = json.dumps({**request, "max_bytes": _MAX_SVG_BYTES}, default=str)
+        line = payload.encode() + NEWLINE
+        with self._lock:
+            proc = self._proc if self._proc and self._proc.poll() is None else self._spawn()
+            assert proc.stdin is not None
+            assert proc.stdout is not None
+            timer = threading.Timer(_RENDER_TIMEOUT_S, proc.kill)
+            timer.start()
+            try:
+                proc.stdin.write(line)
+                proc.stdin.flush()
+                reply = proc.stdout.readline()
+            except OSError:
+                reply = b""
+            finally:
+                timer.cancel()
+            if not reply:
+                timed_out = proc.poll() is not None and not timer.finished.is_set()
+                self.stop()
+                _log.warning("chart renderer died or timed out (timeout=%s)", timed_out)
+                raise ChartRenderError("the chart renderer failed on this spec")
+        data = json.loads(reply)
+        if "error" in data:
+            _log.warning("chart render error: %s", str(data["error"])[:500])
+            raise ChartRenderError(data.get("reason", "the chart renderer failed on this spec"))
+        return str(data["svg"])
+
+
+_worker = _Worker()
+atexit.register(_worker.stop)
+
+
+def _render_in_child(spec: dict[str, Any]) -> str:
+    return _worker.render({"spec": spec, "version": VEGA_LITE_VERSION, "config": _CHART_CONFIG})
+
+
+def render_chart_svg(chart: ChartArtifact) -> str:
+    """Sanitised inline SVG for a chart. Blocking: call from a thread."""
+    reason = _unsafe_spec(chart.spec)
+    if reason:
+        raise ChartRenderError(reason)
+    return sanitize_svg(_render_in_child(_strip_risky(chart.spec)))
 
 
 # -- data behind a chart ----------------

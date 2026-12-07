@@ -12,7 +12,9 @@ A LangGraph graph `plan -> research (Send per section) -> summarize -> assemble`
   (title, sections with goal, questions and semantic-layer metric names). The planner
   prompt carries the metric list, tables and calendar, and is byte-stable. Size is
   checked in code, not in the JSON schema: outside 3-6 sections the model gets one
-  corrective retry; still more than 6 is cut to 6. Unknown metric names are dropped. If
+  corrective retry that replays the model's previous turn exactly as returned; still more
+  than 6 is cut to 6, fewer than 3 is a planning failure. If the retry itself fails or is
+  refused, the first plan is used when it has at least 3 sections (trimmed to 6). Unknown metric names are dropped. If
   no plan can be made (refusal, model failure, no sections) there is no report: the run
   ends with status `error`, an `AnswerReady(error)` carrying the reason, and `RunFinished`.
 - **Research**: each section runs the ask flow's analyst loop (same system prompt, tools,

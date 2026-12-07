@@ -59,6 +59,21 @@ _CODE_SPAN = re.compile(r"(`+[^`\n]*`+)")
 _TAG_START = re.compile(r"<(?=[A-Za-z/!?])")
 
 
+_LINK_DEST = re.compile(r"(\]\(\s*<?)([^)\s>]*)")
+_LINK_REF = re.compile(r"^(\s{0,3}\[[^\]]*\]:\s*<?)(\S+)")
+
+
+def _safe_dest(m: re.Match[str]) -> str:
+    dest = html.unescape(m.group(2)).strip()
+    return m.group(0) if not dest or _LINK_OK.match(dest) else m.group(1) + "#"
+
+
+def _neutralize_line(part: str) -> str:
+    part = _LINK_DEST.sub(_safe_dest, part)
+    part = _LINK_REF.sub(_safe_dest, part)
+    return _TAG_START.sub("&lt;", part)
+
+
 def neutralize_html(markdown: str) -> str:
     """Escape raw HTML in model-written Markdown (outside code), so a viewer that renders
     inline HTML cannot run it. Autolinks like <https://x> lose their brackets' meaning."""
@@ -77,9 +92,7 @@ def neutralize_html(markdown: str) -> str:
             out.append(line)
         else:
             parts = _CODE_SPAN.split(line)
-            out.append(
-                "".join(p if i % 2 else _TAG_START.sub("&lt;", p) for i, p in enumerate(parts))
-            )
+            out.append("".join(p if i % 2 else _neutralize_line(p) for i, p in enumerate(parts)))
     return "\n".join(out)
 
 
@@ -95,7 +108,8 @@ def _cell(value: Any) -> str:
     text = " ".join(text.split())
     if len(text) > _CELL_MAX:
         text = text[: _CELL_MAX - 1] + "..."
-    return text.replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;")
+    text = text.replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;")
+    return text.replace("[", "\\[").replace("]", "\\]")
 
 
 def _code_fence(code: str, lang: str = "") -> str:
@@ -160,7 +174,10 @@ def render_markdown(doc: ReportDocument) -> str:
     if meta:
         out += [f"_{_inline(meta)}_", ""]
     if doc.brief.strip():
-        out += [*("> " + ln if ln else ">" for ln in doc.brief.strip().splitlines()), ""]
+        out += [
+            *("> " + ln if ln else ">" for ln in neutralize_html(doc.brief.strip()).splitlines()),
+            "",
+        ]
     out += [
         f"## {EXEC_SUMMARY_TITLE}",
         "",

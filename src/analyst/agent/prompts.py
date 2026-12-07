@@ -228,9 +228,7 @@ def wrap_untrusted(source: str, body: str) -> str:
     `body` is JSON text; "<" only occurs inside its string values, so the delimiter
     lookalikes are replaced by the equivalent JSON escape and cannot close the block.
     """
-    safe = body.replace(f"<{UNTRUSTED_TAG}", f"\\u003c{UNTRUSTED_TAG}").replace(
-        f"</{UNTRUSTED_TAG}", f"\\u003c/{UNTRUSTED_TAG}"
-    )
+    safe = re.sub(rf"<(/?){UNTRUSTED_TAG}", rf"\\u003c\1{UNTRUSTED_TAG}", body, flags=re.I)
     return f'<{UNTRUSTED_TAG} source="{source}">\n{safe}\n</{UNTRUSTED_TAG}>'
 
 
