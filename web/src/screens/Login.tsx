@@ -7,10 +7,12 @@ import { ROLE_LABEL, describeRole } from "../lib/format";
 export function LoginScreen({
   roles,
   initialName,
+  modelNotice,
   onLogin,
 }: {
   roles: Record<string, string>;
   initialName: string | null;
+  modelNotice: string | null;
   onLogin: (name: string, role: Role) => Promise<void>;
 }) {
   const [name, setName] = useState(initialName ?? "");
@@ -40,6 +42,11 @@ export function LoginScreen({
           Ask business questions and get answers computed from the warehouse. Pick who you are for
           this demo: the role decides which data exists for you.
         </p>
+        {modelNotice && (
+          <p className="banner tone-info" role="note">
+            {modelNotice}
+          </p>
+        )}
         <label htmlFor="name" className="field-label">
           Your name
         </label>

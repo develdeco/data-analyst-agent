@@ -114,7 +114,14 @@ export function App() {
     );
   }
   if (!session.role || !session.user_name) {
-    return <LoginScreen roles={session.roles} initialName={session.user_name} onLogin={login} />;
+    return (
+      <LoginScreen
+        roles={session.roles}
+        initialName={session.user_name}
+        modelNotice={session.model_notice ?? null}
+        onLogin={login}
+      />
+    );
   }
   const state: SessionState = {
     userName: session.user_name,
@@ -126,6 +133,7 @@ export function App() {
       <Shell
         state={state}
         notice={notice}
+        modelNotice={session.model_notice ?? null}
         onSwitchRole={(r) => login(state.userName, r)}
         onLogout={async () => {
           await api("/api/session", { method: "DELETE" });
@@ -144,11 +152,13 @@ export function App() {
 function Shell({
   state,
   notice,
+  modelNotice,
   onSwitchRole,
   onLogout,
 }: {
   state: SessionState;
   notice: string | null;
+  modelNotice: string | null;
   onSwitchRole: (r: Role) => Promise<void>;
   onLogout: () => Promise<void>;
 }) {
@@ -206,6 +216,11 @@ function Shell({
         Viewing data as <strong>{ROLE_LABEL[state.role] ?? state.role}</strong>.{" "}
         <span>{describeRole(state.roles[state.role] ?? "")}</span>
       </div>
+      {modelNotice && (
+        <div className="mode-banner" role="note">
+          {modelNotice}
+        </div>
+      )}
       {notice && (
         <div className="banner tone-warn" role="status">
           {notice}

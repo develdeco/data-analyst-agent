@@ -130,6 +130,8 @@ export interface Session {
   user_name: string | null;
   role: Role | null;
   roles: Record<string, string>;
+  /** Set when the server runs a stand-in instead of the real model (the offline demo). */
+  model_notice?: string | null;
 }
 
 export interface ThreadInfo {

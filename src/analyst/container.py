@@ -28,6 +28,8 @@ class Container:
     llm: ChatModel
     tracer: Tracer
     service: AnalystService
+    # Shown in the UI when the model is not the real one (the offline demo server).
+    model_notice: str | None = None
 
     def close(self) -> None:
         self.warehouse.close()
@@ -67,6 +69,7 @@ def build_container(
     store: AppStore | None = None,
     retriever: SemanticRetriever | None = None,
     tracer: Tracer | None = None,
+    model_notice: str | None = None,
 ) -> Container:
     s = settings or get_settings()
     layer = load_semantic_layer(s.semantic_layer_path)
@@ -105,4 +108,5 @@ def build_container(
         llm=llm,
         tracer=tracer,
         service=service,
+        model_notice=model_notice,
     )

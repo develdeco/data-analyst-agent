@@ -43,6 +43,7 @@ class SessionOut(BaseModel):
     user_name: str | None
     role: Role | None
     roles: dict[str, str]
+    model_notice: str | None = None
 
 
 class AskIn(BaseModel):
@@ -130,6 +131,7 @@ async def health() -> dict[str, str]:
 
 @router.get("/session")
 async def get_session(
+    c: ContainerDep,
     demo_user: Annotated[str | None, Cookie()] = None,
     demo_role: Annotated[str | None, Cookie()] = None,
 ) -> SessionOut:
@@ -138,11 +140,12 @@ async def get_session(
         user_name=unquote(demo_user) if demo_user else None,
         role=role,
         roles={r.value: d for r, d in ROLE_DESCRIPTIONS.items()},
+        model_notice=c.model_notice,
     )
 
 
 @router.post("/session")
-async def set_session(body: SessionIn, response: Response) -> SessionOut:
+async def set_session(body: SessionIn, response: Response, c: ContainerDep) -> SessionOut:
     # cookie headers are latin-1: percent-encode so any name (Lukasz, a CJK name) works
     response.set_cookie("demo_user", quote(body.user_name), httponly=True, samesite="lax")
     response.set_cookie("demo_role", body.role.value, httponly=True, samesite="lax")
@@ -150,6 +153,7 @@ async def set_session(body: SessionIn, response: Response) -> SessionOut:
         user_name=body.user_name,
         role=body.role,
         roles={r.value: d for r, d in ROLE_DESCRIPTIONS.items()},
+        model_notice=c.model_notice,
     )
 
 

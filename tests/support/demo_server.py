@@ -23,15 +23,28 @@ from analyst.container import Container, build_container
 from analyst.semantic import KeywordRetriever, load_semantic_layer
 from tests.support.demo_model import DemoChatModel
 
+DEMO_MODEL = "scripted-demo"
+DEMO_NOTICE = (
+    "Demo mode: a scripted stand-in replaces the language model. Retrieval, SQL validation, "
+    "roles and row-level security are the real code."
+)
+
 
 def build_demo_container() -> Container:
-    settings = Settings(_env_file=None, anthropic_api_key=None)  # type: ignore[call-arg]
+    # No model is called: runs record this name and, with no price for it, cost $0.
+    settings = Settings(
+        _env_file=None,  # type: ignore[call-arg]
+        anthropic_api_key=None,
+        agent_model=DEMO_MODEL,
+        classifier_model=DEMO_MODEL,
+    )
     layer = load_semantic_layer(settings.semantic_layer_path)
     return build_container(
         settings,
         llm=DemoChatModel(),
         store=InMemoryStore(),
         retriever=KeywordRetriever(layer),
+        model_notice=DEMO_NOTICE,
     )
 
 
