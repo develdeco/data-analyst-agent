@@ -211,7 +211,9 @@ def boundary_tickets(accounts: list[Account], n_per_boundary: int, seed: int) ->
     k = 0
     while boundary <= TODAY:
         k += 1
-        n_here = n_per_boundary + (k * 7) % 5  # vary so neighbouring months do not cancel out
+        n_here = n_per_boundary // 2 + ((k * 7) % 5) * max(
+            1, n_per_boundary // 4
+        )  # vary so neighbouring months do not cancel out
         eve = boundary - dt.timedelta(days=1)
         active = [a for a in accounts if _plan_on(a, eve) is not None and eve >= DATA_START]
         if active:

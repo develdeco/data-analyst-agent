@@ -227,6 +227,10 @@ def test_usage_only_while_subscribed(ds: Dataset) -> None:
 
 def test_users_and_tickets_reference_valid_rows(ds: Dataset) -> None:
     users = {u["user_id"]: u for u in rows(ds, "users")}
+    assert all(
+        u["deactivated_at"] is None or u["deactivated_at"] > u["created_at"] for u in users.values()
+    )
+    assert len(users) == len(ds.tables["user_contacts"])
     for t in rows(ds, "support_tickets"):
         assert (
             t["requester_user_id"] is None
@@ -294,6 +298,15 @@ def test_new_logos_grow_with_q4_bulge_for_larger_segments(small: Dataset) -> Non
 
 
 # --------------------------------------------------------------------------- determinism
+
+
+# Golden digest of the tiny dataset (seed 7). If this fails on one OS only, generation is not
+# platform independent. If it fails after an intentional generator change, update it.
+GOLDEN_TINY_DIGEST = "21ff0a744380346ccc8e73ae30dc76458478d26a7bd65f121366f54153318537"
+
+
+def test_tiny_digest_is_stable_across_platforms(tiny: Dataset) -> None:
+    assert digest(tiny) == GOLDEN_TINY_DIGEST
 
 
 def test_same_seed_same_digest() -> None:
