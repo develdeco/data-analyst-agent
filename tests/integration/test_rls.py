@@ -60,6 +60,13 @@ def scalar(url: str, sql: str) -> object:
         return row[0]
 
 
+def id_set(url: str, query: str) -> set[object]:
+    """Values of a single array_agg column as a set (empty when no rows)."""
+    value = scalar(url, query)
+    assert value is None or isinstance(value, list)
+    return set(value or [])
+
+
 def count(url: str, sql: str) -> int:
     value = scalar(url, sql)
     assert isinstance(value, int)
@@ -155,11 +162,19 @@ def test_regional_sees_only_emea_opportunities_including_prospects(pg_urls: PgUr
         pg_urls.regional, "SELECT array_agg(DISTINCT region) FROM analytics.opportunities"
     )
     assert regions == ["EMEA"]
-    prospects = scalar(
+    prospects = id_set(
         pg_urls.regional,
         "SELECT array_agg(opportunity_id) FROM analytics.opportunities WHERE account_id IS NULL",
     )
-    assert prospects == [900001]  # the EMEA prospect only; APAC and NULL-region are hidden
+    admin_emea_prospects = id_set(
+        pg_urls.admin,
+        "SELECT array_agg(opportunity_id) FROM core.opportunities "
+        "WHERE account_id IS NULL AND region = 'EMEA'",
+    )
+    # The EMEA prospect is visible; the APAC and NULL-region ones are hidden.
+    assert 900001 in prospects
+    assert not prospects & {900002, 900003}
+    assert prospects == admin_emea_prospects
     admin_emea = count(
         pg_urls.admin, "SELECT count(*) FROM core.opportunities WHERE region = 'EMEA'"
     )
@@ -181,10 +196,24 @@ def test_regional_sees_only_emea_incidents(pg_urls: PgUrls) -> None:
 
 @pytest.mark.usefixtures("extra_rows")
 def test_regional_sees_only_emea_raw_usage_events(pg_urls: PgUrls) -> None:
-    assert scalar(pg_urls.regional, "SELECT array_agg(event_id) FROM raw.usage_events") == [
-        "e-emea"
-    ]
-    assert count(pg_urls.finance, "SELECT count(*) FROM raw.usage_events") == 2
+    visible = id_set(pg_urls.regional, "SELECT array_agg(DISTINCT event_id) FROM raw.usage_events")
+    assert "e-emea" in visible
+    assert "e-apac" not in visible
+    outside = count(
+        pg_urls.regional,
+        "SELECT count(*) FROM raw.usage_events e JOIN analytics.accounts a USING (account_id) "
+        "WHERE a.region IS DISTINCT FROM 'EMEA'",
+    )
+    assert outside == 0
+    admin_emea = count(
+        pg_urls.admin,
+        "SELECT count(*) FROM core.raw_usage_events e JOIN core.accounts a USING (account_id) "
+        "WHERE a.region = 'EMEA'",
+    )
+    assert count(pg_urls.regional, "SELECT count(*) FROM raw.usage_events") == admin_emea
+    assert count(pg_urls.finance, "SELECT count(*) FROM raw.usage_events") == count(
+        pg_urls.admin, "SELECT count(*) FROM core.raw_usage_events"
+    )
 
 
 def test_reference_data_is_global(pg_urls: PgUrls) -> None:

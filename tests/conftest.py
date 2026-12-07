@@ -4,6 +4,7 @@ session via Testcontainers and build the warehouse (tiny seed) and app-state dat
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,12 @@ import pytest
 
 if sys.platform == "win32":
     asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())  # type: ignore[attr-defined]
+
+# Tests never touch the network: no model downloads for retrieval, no Langfuse export,
+# and no developer .env leaking into settings.
+os.environ["EMBEDDING_BACKEND"] = "hash"
+os.environ["LANGFUSE_PUBLIC_KEY"] = ""
+os.environ["LANGFUSE_SECRET_KEY"] = ""
 
 PG_IMAGE = "pgvector/pgvector:pg16"
 

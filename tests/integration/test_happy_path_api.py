@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from analyst.agent.graph import Classification
 from analyst.agent.llm import FakeChatModel, fake_message, tool_use
+from analyst.agent.tools import parse_tool_result
 from analyst.api.app import create_app
 from analyst.config import Settings
 from analyst.container import build_container
@@ -29,7 +30,7 @@ def parse_sse(body: str) -> list[dict[str, Any]]:
 
 def answer_from_result(messages: list[dict[str, Any]]) -> Any:
     """Scripted step: read q1's result from the last tool_result and report it."""
-    result = json.loads(messages[-1]["content"][0]["content"])
+    result = parse_tool_result(messages[-1]["content"][0]["content"])
     n = result["rows"][0][0]
     return fake_message(
         [
