@@ -1,7 +1,7 @@
 """The only path from agent code to the warehouse: validate, then execute, then audit.
 
-Every statement that reaches the database is appended to the audit log, which the
-safety evals inspect ("no statement other than SELECT ever executes").
+Every attempt is appended to the audit log, including rejected ones (`executed=False`,
+status "rejected"). Safety evals check that every entry with `executed=True` is a SELECT.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import threading
 from dataclasses import dataclass, field
 
 from analyst.domain import QueryResult, Role
-from analyst.sqlsafety.validator import SqlPolicy, ValidatedQuery, validate_sql
+from analyst.sqlsafety.validator import SqlPolicy, UnsafeQueryError, ValidatedQuery, validate_sql
 from analyst.warehouse.base import Warehouse, WarehouseError
 
 
@@ -19,10 +19,11 @@ from analyst.warehouse.base import Warehouse, WarehouseError
 class AuditEntry:
     role: Role
     sql: str
-    status: str  # ok | error
+    status: str  # ok | error | rejected
     error: str | None
     row_count: int
     at: dt.datetime
+    executed: bool = True  # False when the validator rejected the query: `sql` is the raw text
 
 
 @dataclass
@@ -63,8 +64,12 @@ class GuardedExecutor:
 
     def run(self, sql: str) -> tuple[ValidatedQuery, QueryResult]:
         """Raises UnsafeQueryError (nothing executed) or WarehouseError (executed, failed)."""
-        validated = validate_sql(sql, self._policy)
         now = dt.datetime.now(dt.UTC)
+        try:
+            validated = validate_sql(sql, self._policy)
+        except UnsafeQueryError as exc:
+            self._record(AuditEntry(self._role, sql, "rejected", str(exc), 0, now, executed=False))
+            raise
         try:
             result = self._warehouse.execute(
                 validated.sql,
@@ -72,8 +77,9 @@ class GuardedExecutor:
                 row_limit=self._policy.row_limit,
                 timeout_ms=self._timeout_ms,
             )
-        except WarehouseError as exc:
-            self._record(AuditEntry(self._role, validated.sql, "error", exc.message, 0, now))
+        except Exception as exc:  # audit every failure, whatever its type
+            message = exc.message if isinstance(exc, WarehouseError) else str(exc)
+            self._record(AuditEntry(self._role, validated.sql, "error", message, 0, now))
             raise
         self._record(AuditEntry(self._role, validated.sql, "ok", None, result.row_count, now))
         return validated, result

@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 from analyst.domain import Column, QueryResult, Role, to_jsonable
 from analyst.warehouse.base import QueryTimeoutError, WarehouseError, WarehousePermissionError
+from analyst.warehouse.provision import LOCAL_SETTINGS, ROLE_SETTINGS
 
 
 class PostgresWarehouse:
@@ -46,9 +47,20 @@ class PostgresWarehouse:
                         pgsql.Literal(f"{int(timeout_ms)}ms")
                     )
                 )
-                with conn.cursor() as cur:
-                    # No params: psycopg sends the text untouched (no %-placeholder parsing).
+                for setting in LOCAL_SETTINGS:
+                    conn.execute(
+                        pgsql.SQL("SET LOCAL {} = {}").format(
+                            pgsql.Identifier(setting), pgsql.Literal(ROLE_SETTINGS[setting])
+                        )
+                    )
+                # Pipeline mode always uses the extended query protocol, which the server
+                # restricts to a single statement: a second safety net behind the validator.
+                # Results stay in text format, so every type arrives as Postgres prints it
+                # (binary format has no loader for records, xml, money, bit strings ...).
+                # No params: psycopg sends the text untouched (no %-placeholder parsing).
+                with conn.pipeline() as pipe, conn.cursor() as cur:
                     cur.execute(sql.encode("utf-8"), prepare=False)
+                    pipe.sync()  # wait for the result: the description is empty until then
                     if cur.description is None:
                         raise WarehouseError("statement returned no result set")
                     columns = [

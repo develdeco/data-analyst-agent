@@ -49,3 +49,13 @@ GRANT SELECT ON ALL TABLES IN SCHEMA core TO analyst_finance, analyst_regional;
 GRANT SELECT ON ALL TABLES IN SCHEMA analytics TO analyst_finance, analyst_regional;
 GRANT SELECT ON ALL TABLES IN SCHEMA raw TO analyst_finance, analyst_regional;
 GRANT SELECT ON security.role_scope TO analyst_finance, analyst_regional;
+
+-- Large objects are the one place an ordinary SELECT-only login could still store data:
+-- the server-side lo_* functions are executable by PUBLIC and write to pg_largeobject.
+-- Take the write-capable ones away so the role layer holds without the read-only
+-- transaction (ADR 0003). Reads of large objects are not needed either.
+REVOKE EXECUTE ON FUNCTION
+    lo_create(oid), lo_creat(integer), lo_from_bytea(oid, bytea), lo_open(oid, integer),
+    lowrite(integer, bytea), lo_put(oid, bigint, bytea), lo_truncate(integer, integer),
+    lo_truncate64(integer, bigint), lo_unlink(oid)
+FROM PUBLIC;
