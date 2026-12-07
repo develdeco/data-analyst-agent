@@ -29,6 +29,7 @@ dependencies = [
     "sqlglot==30.38.0",
     "sse-starlette>=3.7.1",
     "uvicorn[standard]>=0.55.0",
+    "vl-convert-python==1.9.0.post1",
 ]
 
 [build-system]
