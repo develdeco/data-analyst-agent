@@ -54,3 +54,7 @@ def test_failed_queries_do_not_count() -> None:
 def test_row_count_counts_as_a_result_value() -> None:
     v = verify_numbers("I found 14 accounts.", [_q([[f"acct-{i}"] for i in range(14)])])
     assert v.ok
+
+
+def test_dates_inside_markdown_emphasis_are_exempt() -> None:
+    assert extract_numbers("_Lumenkin, data through 2026-11-30_ and *2026-12-01*") == []

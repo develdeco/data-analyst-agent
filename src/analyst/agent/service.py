@@ -35,7 +35,7 @@ from analyst.reports.prompts import build_planner_system_prompt
 from analyst.semantic.models import SemanticLayer
 from analyst.semantic.retrieval import SemanticRetriever
 from analyst.sqlsafety import AuditLog, GuardedExecutor, SqlPolicy
-from analyst.tracing import NoopTracer, Tracer
+from analyst.tracing import NoopTracer, TraceHandle, Tracer
 from analyst.warehouse.base import Warehouse
 
 
@@ -174,14 +174,28 @@ class AnalystService:
 
         async def drive() -> dict[str, Any]:
             with self.tracer.run(
-                run_id=run_id, thread_id=thread_id, role=role.value, kind="ask", question=question
+                run_id=run_id,
+                thread_id=thread_id,
+                role=role.value,
+                kind="ask",
+                question=question,
+                user_name=user_name,
             ) as trace:
                 trace_ids["id"], trace_ids["url"] = trace.trace_id, trace.trace_url
-                return await self._graph.ainvoke(
-                    {"messages": [], "llm_calls": 0, "nudged": False, "answer": None},
-                    config={"recursion_limit": s.agent_max_steps * 3 + 10},
-                    context=deps,
-                )
+                try:
+                    state = await self._graph.ainvoke(
+                        {"messages": [], "llm_calls": 0, "nudged": False, "answer": None},
+                        config={"recursion_limit": s.agent_max_steps * 3 + 10},
+                        context=deps,
+                    )
+                except Exception as exc:
+                    _trace_failure(trace, exc)
+                    raise
+                raw = state.get("answer")
+                if raw is not None:
+                    done = Answer.model_validate(raw)
+                    _trace_output(trace, status=done.status, markdown=done.answer_markdown)
+                return state
 
         task = asyncio.create_task(drive())
         try:
@@ -320,10 +334,26 @@ class AnalystService:
 
         async def drive() -> ReportResult:
             with self.tracer.run(
-                run_id=run_id, thread_id=thread_id, role=role.value, kind="report", question=brief
+                run_id=run_id,
+                thread_id=thread_id,
+                role=role.value,
+                kind="report",
+                question=brief,
+                user_name=user_name,
             ) as trace:
                 trace_ids["id"], trace_ids["url"] = trace.trace_id, trace.trace_url
-                return await run_report_workflow(self._report_graph, deps)
+                try:
+                    result = await run_report_workflow(self._report_graph, deps)
+                except Exception as exc:
+                    _trace_failure(trace, exc)
+                    raise
+                _trace_output(
+                    trace,
+                    status=result.status,
+                    markdown=result.markdown if result.produced else (result.error or ""),
+                    title=result.title if result.produced else None,
+                )
+                return result
 
         task = asyncio.create_task(drive())
         try:
@@ -418,3 +448,17 @@ class AnalystService:
         assert summary is not None
         record = await asyncio.to_thread(self.store.get_report, report_id) if report_id else None
         return summary, events, record
+
+
+def _trace_output(
+    trace: TraceHandle, *, status: str, markdown: str, title: str | None = None
+) -> None:
+    """Give the run's root observation its outcome (Langfuse shows it as the trace output)."""
+    output: dict[str, Any] = {"status": status, "summary": markdown[:2000]}
+    if title is not None:
+        output["title"] = title
+    trace.update(output=output, level="ERROR" if status == "error" else None)
+
+
+def _trace_failure(trace: TraceHandle, exc: BaseException) -> None:
+    trace.update(level="ERROR", status_message=f"{exc.__class__.__name__}: {exc}"[:500])

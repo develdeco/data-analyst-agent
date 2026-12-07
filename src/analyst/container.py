@@ -37,7 +37,12 @@ class Container:
         close = getattr(self.store, "close", None)
         if callable(close):
             close()
-        self.tracer.flush()
+        # Bounded flush of pending traces at shutdown; per-run flushes never block.
+        shutdown = getattr(self.tracer, "shutdown", None)
+        if callable(shutdown):
+            shutdown()
+        else:
+            self.tracer.flush()
 
 
 def build_retriever(settings: Settings, layer: SemanticLayer) -> SemanticRetriever:

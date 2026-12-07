@@ -24,7 +24,8 @@ _MONTHS = (
 _STRIP_PATTERNS = [
     re.compile(r"```.*?```", re.S),  # fenced code
     re.compile(r"`[^`]*`"),  # inline code
-    re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?\b"),  # ISO dates / timestamps
+    # ISO dates / timestamps; digit lookarounds, not \b, so "_2026-11-30_" (emphasis) matches
+    re.compile(r"(?<!\d)\d{4}-\d{2}-\d{2}(?:[T ][\d:.+Z-]+)?(?!\d)"),
     re.compile(rf"\b(?:{_MONTHS})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?,?\s+\d{{4}}\b", re.I),
     re.compile(rf"\b\d{{1,2}}(?:st|nd|rd|th)?\s+(?:{_MONTHS})\.?,?\s+\d{{4}}\b", re.I),
     re.compile(rf"\b(?:{_MONTHS})\.?\s+\d{{4}}\b", re.I),  # November 2026
