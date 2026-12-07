@@ -16,6 +16,25 @@ SQL_DIR = Path(__file__).parent / "sql"
 
 GROUP_ROLES = ("warehouse_owner", "analyst_finance", "analyst_regional")
 
+# Defaults stored on each agent login (ADR 0031). A login may change its own USERSET
+# defaults with ALTER ROLE, so `PostgresWarehouse` re-applies the ones marked "local" per
+# transaction; temp_file_limit is superuser-only and therefore cannot be tampered with.
+ROLE_SETTINGS: dict[str, str] = {
+    "default_transaction_read_only": "on",
+    "statement_timeout": "30s",
+    "idle_in_transaction_session_timeout": "60s",
+    "lock_timeout": "5s",
+    "work_mem": "32MB",
+    "temp_file_limit": "256MB",
+    "search_path": "analytics",
+}
+# Applied with SET LOCAL by the warehouse on every query (statement_timeout comes per call).
+LOCAL_SETTINGS: tuple[str, ...] = (
+    "idle_in_transaction_session_timeout",
+    "lock_timeout",
+    "work_mem",
+)
+
 
 def dsn_credentials(dsn: str) -> tuple[str, str]:
     parsed = urlparse(dsn)
@@ -41,12 +60,7 @@ def provision_warehouse(
         )
         for login in (finance_user, regional_user):
             ident = pgsql.Identifier(login)
-            for setting, value in (
-                ("default_transaction_read_only", "on"),
-                ("statement_timeout", "30s"),
-                ("idle_in_transaction_session_timeout", "60s"),
-                ("search_path", "analytics"),
-            ):
+            for setting, value in ROLE_SETTINGS.items():
                 conn.execute(
                     pgsql.SQL("ALTER ROLE {} SET {} = {}").format(
                         ident, pgsql.Identifier(setting), pgsql.Literal(value)

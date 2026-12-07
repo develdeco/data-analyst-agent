@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 from analyst.domain import Column, QueryResult, Role, to_jsonable
 from analyst.warehouse.base import QueryTimeoutError, WarehouseError, WarehousePermissionError
+from analyst.warehouse.provision import LOCAL_SETTINGS, ROLE_SETTINGS
 
 
 class PostgresWarehouse:
@@ -46,9 +47,17 @@ class PostgresWarehouse:
                         pgsql.Literal(f"{int(timeout_ms)}ms")
                     )
                 )
+                for setting in LOCAL_SETTINGS:
+                    conn.execute(
+                        pgsql.SQL("SET LOCAL {} = {}").format(
+                            pgsql.Identifier(setting), pgsql.Literal(ROLE_SETTINGS[setting])
+                        )
+                    )
                 with conn.cursor() as cur:
                     # No params: psycopg sends the text untouched (no %-placeholder parsing).
-                    cur.execute(sql.encode("utf-8"), prepare=False)
+                    # binary=True forces the extended protocol, which the server restricts to
+                    # a single statement: a second safety net behind the validator (ADR 0031).
+                    cur.execute(sql.encode("utf-8"), prepare=False, binary=True)
                     if cur.description is None:
                         raise WarehouseError("statement returned no result set")
                     columns = [
