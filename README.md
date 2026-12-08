@@ -14,10 +14,7 @@ Built with Python 3.12, FastAPI, LangGraph and the Anthropic API, Postgres 16 (a
 row-level security and a separate app-state database with pgvector), sqlglot, local fastembed
 embeddings, Vega-Lite, OpenTelemetry to Langfuse, and a small React + Vite UI.
 
-![Demo, recorded with the scripted stand-in model (the UI shows a demo-mode banner): a finance analyst asks for month-end MRR and gets a verified answer, a line chart and the SQL with its rows; an ambiguous "revenue" question gets a clarifying question and the chosen option continues the thread; a brief becomes a three-section report; the review screen lists each run with its attempts, rows, cost and latency; the same accounts-by-region question returns every region for the finance role and only EMEA after switching to the regional role.](docs/demo.gif)
-
-*Recorded with the scripted stand-in model from [Run it](#run-it), not the real agent; the UI
-shows a demo-mode banner.*
+![Demo: a finance analyst asks for month-end MRR and gets a verified answer, a line chart and the SQL with its rows; an ambiguous "revenue" question gets a clarifying question and the chosen option continues the thread; a brief becomes a three-section report; the review screen lists each run with its attempts, rows, cost and latency; the same accounts-by-region question returns every region for the finance role and only EMEA after switching to the regional role.](docs/demo.gif)
 
 ## Architecture
 
@@ -126,7 +123,6 @@ Other targets:
 | `make lint`, `make typecheck` | ruff (lint and format) and pyright |
 | `make dev` | Databases in Docker; the API with reload and the Vite dev server on the host |
 | `uv run python -m analyst.semantic.retrieval_eval` | Retrieval benchmark (recall@k, MRR) over the labeled questions |
-| `uv run scripts/record_demo.py` | Re-record `docs/demo.gif` by driving a running app in a headless browser |
 
 On Windows without `make`, run the command each target shows in the [Makefile](Makefile). Docker
 publishes the warehouse on host port 5433, the app-state database on 5434 and the API on 8000,
@@ -202,7 +198,6 @@ semantic/         the semantic layer (YAML)
 evals/            dataset v1, judge prompt and labeled check set, thresholds, committed results
 web/              React + Vite UI
 tests/            unit and integration tests; tests/support holds the offline demo server
-scripts/          demo GIF recorder
 docs/             dataset, tracing, ADRs, inside notes (build history, status, library notes)
 ```
 

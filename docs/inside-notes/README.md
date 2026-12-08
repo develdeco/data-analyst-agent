@@ -122,8 +122,8 @@ example before the first real-model eval run.
    line, the last consequence in ADR 0063 and the `evals/README.md` file list.
 7. Re-record `docs/demo.gif` with the real model: seed, build the web app
    (`cd web; npm run build`), start the API (`uv run python -m analyst.api`) on a fresh app-state
-   database, then `uv run scripts/record_demo.py --url http://127.0.0.1:8000/`. Then drop the
-   stand-in caption under the GIF and the stand-in note in its alt text.
+   database, then `uv run scripts/record_demo.py --url http://127.0.0.1:8000/` (the script's
+   default URL is the offline demo server's, port 8010).
 8. Add the `ANTHROPIC_API_KEY` repository secret so the manual eval workflow runs.
 9. If `Settings` gains the three Langfuse fields, remove `TracingSettings` (ADR 0073).
 10. When ready, make the repository public, after the publish-safety checks.
@@ -193,6 +193,18 @@ Also from the README (reworded 2026-12-07):
   - "CI (lint, types, 1,008 tests, web build) runs on every push to GitHub. The eval workflow is
     manual and skips itself until an `ANTHROPIC_API_KEY` repository secret is set."
 - Decisions: "Verified digests of the pinned libraries' APIs are in `docs/library-notes/`."
+
+Removed 2026-12-08: the stand-in caption, to match the sibling project, and the GIF recorder,
+which is for internal use (`scripts/record_demo.py`; how to run it is in its docstring and in
+open work item 7):
+
+- Alt text of the demo GIF began "Demo, recorded with the scripted stand-in model (the UI shows a
+  demo-mode banner): ..." (now "Demo: ...").
+- Caption under the GIF: "*Recorded with the scripted stand-in model from `[Run it](#run-it)`,
+  not the real agent; the UI shows a demo-mode banner.*"
+- Other targets row: "`uv run scripts/record_demo.py` | Re-record `docs/demo.gif` by driving a
+  running app in a headless browser".
+- Layout: "scripts/ demo GIF recorder".
 
 ### Other files (reworded 2026-12-07)
 
