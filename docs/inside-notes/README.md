@@ -99,7 +99,9 @@ example before the first real-model eval run.
   (`tests/support/demo_server.py`); the UI shows a demo-mode banner in it.
 - **CI:** lint, types, the tests and the web build pass on GitHub on every push to `main`. The
   eval workflow is manual and skips itself until an `ANTHROPIC_API_KEY` repository secret is set.
-  The repository is private.
+  The repository is public since 2026-12-08, after the publish-safety checks (clean term,
+  identity and generic-pattern scans of the whole history, no force pushes, no pull requests),
+  with secret scanning, push protection and private vulnerability reporting on.
 - **Cost of a run:** before a real run, the CLI prints a rough estimate from assumed token counts
   (`estimate_cost` in `src/analyst/evals/runner.py`): about $43 for all 146 cases with the judge,
   $39 without, mostly the Opus agent. That is a heuristic, not a measurement; after the first
@@ -126,7 +128,6 @@ example before the first real-model eval run.
    default URL is the offline demo server's, port 8010).
 8. Add the `ANTHROPIC_API_KEY` repository secret so the manual eval workflow runs.
 9. If `Settings` gains the three Langfuse fields, remove `TracingSettings` (ADR 0073).
-10. When ready, make the repository public, after the publish-safety checks.
 
 ## Judge spot-check labels
 
