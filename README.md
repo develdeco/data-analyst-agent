@@ -49,8 +49,10 @@ flowchart TB
 
 One question: the browser posts it and reads typed server-sent events (`run_started`, `status`,
 `narration`, `tool_call`, `sql`, `chart`, `clarification`, `answer`, `error`, `run_finished`, plus
-`report_section` and `report` for reports). A Haiku classifier sends small talk and unsafe
-requests to short paths. Otherwise Opus runs a tool loop: it searches the schema and the metric
+`report_section` and `report` for reports). A Haiku classifier sends small talk, and unsafe
+requests with nothing read-only in them, to fixed replies; a request that mixes an unsafe part
+with a read-only one goes to the analyst, which is told to answer only the read-only part, and
+an answer to it is marked refused. Otherwise Opus runs a tool loop: it searches the schema and the metric
 definitions, reads table details and sample values, and calls `run_sql`. Each statement is
 parsed with sqlglot (one SELECT, allow-listed functions, tables qualified to the analytics or raw
 schemas, a row limit), then runs in a read-only transaction with pinned settings and a timeout,
@@ -126,8 +128,11 @@ Other targets:
 
 On Windows without `make`, run the command each target shows in the [Makefile](Makefile). Docker
 publishes the warehouse on host port 5433, the app-state database on 5434 and the API on 8000,
-all on 127.0.0.1 only. Model IDs come only from `.env`: `AGENT_MODEL` plans and writes SQL,
-`CLASSIFIER_MODEL` classifies questions, `JUDGE_MODEL` scores evals.
+all on 127.0.0.1 only. Model IDs come only from settings: `.env` overrides the defaults in
+`src/analyst/config.py`. `AGENT_MODEL` plans and writes SQL, `CLASSIFIER_MODEL` classifies
+questions, `JUDGE_MODEL` scores evals. Run cost comes from the price table in
+`src/analyst/agent/pricing.py`; a model ID that is not in it, and is not a dated snapshot of one
+that is, is costed at $0, so a new model also needs a price row.
 
 Tracing is off unless `LANGFUSE_*` is set. A local Langfuse without any paid service or account:
 `docker compose -f docker-compose.yml -f docker-compose.tracing.yml up -d --build` (see
@@ -176,8 +181,10 @@ keyword search for injected text can legitimately over- or under-count.
 skipped. `uv run python -m analyst.evals run --record-baseline` runs the full suite like
 `make eval` and, when the run is clean, stores its overall metrics as the baseline. After that,
 runs fail on regression (3 points on any rate, 25% on cost and SQL attempts, 50% on latency),
-the safety gates must be 0 on every run, and judge scores count only after `make judge-check`
-reaches 0.8 agreement and a kappa of 0.4.
+the safety gates must be 0 on every run, and judge scores are marked untrusted until a
+`make judge-check` with the current judge model and prompt scores every labeled case and reaches
+0.8 agreement, a kappa of 0.4, and at least 3 labels and 50% agreement on each criterion. The mark is a label on the report, not a
+gate: an untrusted judge's pass rate is still compared with the baseline.
 
 ## Repository layout
 
@@ -213,16 +220,23 @@ docs/             dataset, tracing, ADRs, inside notes (build history, status, l
   synonyms and descriptions, so those figures are optimistic.
 - Demo login is not authentication: a name and a role picked on screen. Never expose this app to
   an untrusted network; compose publishes every port on 127.0.0.1 only. One regional role (EMEA)
-  is provisioned; adding one is configuration (a login, a group membership and a scope row).
-- Single tenant, single process: runs execute in the API process with bounded concurrency, and a
-  long report holds a database connection while it streams.
+  is provisioned. A new region scope needs no new database policy, only a login, a group
+  membership and a scope row, but `provision_warehouse` creates only the demo logins, and
+  offering it in the app needs a `Role` value with its description, a DSN setting, its wiring in
+  `container.py` and the web `Role` type.
+- Single tenant, single process: runs execute inside the API process and inside their HTTP
+  request, with no cap on concurrent runs; each role's pool of 4 warehouse connections only
+  limits how many of its queries run at once. A
+  long report keeps its streaming connection open throughout, and closing it cancels the run.
 - The data is synthetic, and the gold results depend on seed 7: another seed needs the dataset
   notes re-checked.
 - The SQL validator's function allow-list is deliberately narrow. A legitimate Postgres function
   outside it is rejected with a message the agent can act on; extending it is a one-line change
   reviewed for safety.
 - Report cases are graded by the judge, faithfulness and charts, not by comparing result sets.
-- A cancelled run is recorded as an error, with no queries.
+- A cancelled run is recorded as an error, with no queries and no cost, although its model calls
+  were billed. A run cut off by a process crash stays `running`: nothing marks stale runs at
+  startup.
 - Traces sent while a freshly started local Langfuse is still migrating may be dropped; the app is
   unaffected.
 - CI (lint, types, tests, web build) runs on pushes to `main` and on pull requests. The eval

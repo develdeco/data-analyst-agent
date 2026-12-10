@@ -9,7 +9,9 @@ key.
 
 ## Decision
 - Every `uses:` is pinned to a full commit SHA with the version in a comment. uv is pinned to
-  the version in the Dockerfile (0.13.5), Python 3.12, installs use `uv sync --frozen`.
+  the version in the Dockerfile (0.13.5), Python 3.12. Workflow installs use
+  `uv sync --locked`, which fails when `uv.lock` is out of date; the Dockerfile uses
+  `uv sync --frozen`.
 - `ci.yml` (push, pull request): lint, format check, pyright and pytest in one job (Docker is
   on the runner for Testcontainers; the pgvector image is pulled first), and a separate web job
   (Node 24, `npm ci`, `npm run build`). Read-only token permissions.

@@ -13,7 +13,9 @@ the model writes an unexpected query.
   (`app_finance`, `app_regional_emea`), member of one group; the app keeps one connection
   pool per role. Regional scope comes from `security.role_scope` keyed by `current_user`.
 - Child tables (subscriptions, invoices, usage, tickets...) scope through a policy
-  subquery on `core.accounts`, so RLS on accounts applies transitively.
+  subquery on `core.accounts`, so RLS on accounts applies transitively. `opportunities` and
+  `incidents` carry their own region and are scoped by it, since new-business prospects (lost
+  or open) and incidents have no account. `plans` and `plan_prices` are global reference data without RLS.
 - Contact fields live in separate tables (`account_contacts`, `user_contacts`) that only
   finance has a policy on. Agent-facing views in `analytics` are `security_invoker` and
   LEFT JOIN the contact tables, so other roles see `[masked]`.
@@ -25,4 +27,8 @@ the model writes an unexpected query.
   contact values; tests check the policies directly.
 - `security_invoker` views need SELECT on `core` for agent roles; RLS still applies there,
   and the SQL validator additionally allows only the `analytics` and `raw` schemas.
-- Adding a role means a login, a group membership and a `role_scope` row, no code.
+- A new region scope needs no new policy: a login with the `ROLE_SETTINGS` defaults,
+  membership in `analyst_regional` and a `role_scope` row. `provision_warehouse` creates only
+  the demo logins, so a third one is a change there, and offering it in the app also needs a
+  `Role` value with its `ROLE_DESCRIPTIONS` entry, a DSN setting, its wiring in `container.py`
+  and the `Role` type in `web/src/api/types.ts`.

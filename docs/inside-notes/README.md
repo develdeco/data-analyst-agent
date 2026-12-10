@@ -207,7 +207,27 @@ open work item 7):
   running app in a headless browser".
 - Layout: "scripts/ demo GIF recorder".
 
-### Other files (reworded 2026-12-07)
+Corrected 2026-12-09, where a fact-check of the docs against the code found them wrong or
+overstated:
+
+- Architecture: "A Haiku classifier sends small talk and unsafe requests to short paths." (a
+  mixed request goes to the analyst, and an answer to it is marked refused).
+- Run it: "Model IDs come only from `.env`:" (`config.py` holds defaults that `.env`
+  overrides).
+- Eval results paragraph: "and judge scores count only after `make judge-check` reaches 0.8
+  agreement and a kappa of 0.4." (trust is a label on the report, not a gate).
+- Known limitations:
+  - "One regional role (EMEA) is provisioned; adding one is configuration (a login, a group
+    membership and a scope row)." (provisioning and the app need changes too).
+  - "Single tenant, single process: runs execute in the API process with bounded concurrency,
+    and a long report holds a database connection while it streams." (no run cap; connections
+    are taken per query).
+  - "A cancelled run is recorded as an error, with no queries." (no cost either; a crash leaves
+    the run `running`).
+
+### Other files
+
+Reworded 2026-12-07:
 
 | File | Original wording |
 |---|---|
@@ -237,3 +257,9 @@ open work item 7):
 | `src/analyst/evals/__main__.py` | `judge-check` help "score the judge against the hand-labeled cases" |
 | `tests/unit/test_eval_compare.py` | section comment "review fixes: assignment matching, identifier columns, timestamps" |
 | `tests/unit/test_semantic_retrieval.py` | "Synonyms that copied phrases from tests/data/retrieval_cases.yaml were removed (ADR 0020): they made the quality floor measure the copy. Keep them out." |
+
+Corrected 2026-12-09, where the text disagreed with the code: ADR 0002 "Adding a role means a
+login, a group membership and a `role_scope` row, no code."; ADR 0072 "installs use
+`uv sync --frozen`" (the workflows use `--locked`). ADR 0002 also gained the region-scoped and
+unscoped tables, ADR 0003 superseded markers for ADR 0030 and 0031, and ADR 0011 the outage
+recovery day and the measured duplicate share; nothing was removed from those.
